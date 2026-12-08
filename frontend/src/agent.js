@@ -1,34 +1,31 @@
 /**
- * @typedef {{ block: string, hearingDate: string, description: string }} Intake
- * @typedef {{ id: string, title: string, block: string, detail: string, inspectionStatus?: string, sourceUrl?: string }} Complaint
- * @typedef {{ id?: string, title: string, condition: string, status: 'Possible fit' | 'Needs evidence' | 'Does not fit', agency?: string, requiresOpenCase?: boolean, sourceUrl?: string, intakeUrl?: string }} ReliefOption
- * @typedef {{ kind: 'complaint' | 'excluded' | 'program' | 'statute' | 'tract', id?: string, label: string }} Citation
- * @typedef {{ text: string, citations: Citation[] }} ReplyPart
+ * @typedef {{ block: string, hearingDate: string, description: string, propertyType?: "Residential" | "Commercial" }} Intake
+ * @typedef {{ id: string, title: string, block: string, detail: string, inspectionStatus?: string, violationClass?: string }} Complaint
+ * @typedef {{ title: string, condition: string, status: 'Possible fit' | 'Does not fit', agency?: string, requiresOpenCase?: boolean, intakeUrl?: string }} ReliefOption
  * @typedef {{ label: string, detail: string }} ActivityStep
+ * @typedef {{ step: string, deadline: string, owner: string }} ChecklistItem
+ * @typedef {{ title: string, writing_standard?: string, tenant_checklist_items: ChecklistItem[], tenant_handout_markdown: string, attorney_brief_markdown: string, disclaimer?: string }} LegalPacket
+ * @typedef {{ cohort: string, tract_count: number, avg_severe_rent_burden_pct?: number, avg_open_res_311?: number, avg_annual_filings_modeled?: number }} AuditCohort
+ * @typedef {{ cohorts: AuditCohort[], key_finding: string, outreach_recommendation: string }} EquityAudit
+ * @typedef {"clarify" | "triage_summary" | "printable_legal_packet" | "equity_audit"} TurnMode
  * @typedef {{
- *   metro: string,
  *   block: string,
- *   hearingDate: string,
- *   summary: string,
  *   evidenceStatus?: "pending" | "complete",
- *   urgency?: string,
+ *   urgencyTier?: string,
+ *   silentDistress?: boolean,
  *   complaints: Complaint[],
- *   excluded: { id: string, reason: string, isPlantedDecoy?: boolean }[],
+ *   excluded: { id: string, reason: string, block?: string, isPlantedDecoy?: boolean }[],
  *   relief: ReliefOption[],
- *   housingRule: string,
- *   housingRuleCitation?: string,
- *   housingRuleUrl?: string,
  *   statutes?: { citation: string, title: string, rule: string }[],
- *   tractContext?: string,
  *   tractGeoid?: string,
- *   tractSources?: { label: string, url?: string }[],
+ *   borough?: string,
+ *   tractMetrics?: { burdenPct?: number, medianRent?: number, modeledFilings?: number, openCount?: number },
  *   evidentiaryBoundary?: string,
- *   nextSteps: string[],
- *   memo: string,
  *   tenantHandout?: string,
- *   checklist?: { step: string, deadline: string, owner: string }[]
+ *   checklist?: ChecklistItem[],
+ *   packet?: LegalPacket
  * }} Brief
- * @typedef {{ sessionId: string, reply: string, brief: Brief, replyParts?: ReplyPart[], activity?: ActivityStep[], suggestions?: { label: string, prompt: string }[] }} AgentTurn
+ * @typedef {{ sessionId: string, mode: TurnMode, reply: string, brief: Brief, packet?: LegalPacket, equityAudit?: EquityAudit, questions?: {question: string, quickReplies: string[]}[], activity?: ActivityStep[], suggestions?: { label: string, prompt: string }[] }} AgentTurn
  */
 
 export {};

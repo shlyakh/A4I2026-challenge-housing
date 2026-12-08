@@ -1,16 +1,17 @@
 import { CaseNotFoundError, createAdkAgent } from "./adk.js";
+import { createTriageMap } from "./triage-map.js";
 import "./theme.js";
-
-const agent = createAdkAgent();
 
 /** @typedef {import("./agent.js").AgentTurn} AgentTurn */
 /** @typedef {import("./agent.js").Intake} Intake */
 /** @typedef {import("./agent.js").Brief} Brief */
-/** @typedef {import("./agent.js").Citation} Citation */
-/** @typedef {import("./history.js").CaseMessage} CaseMessage */
+/** @typedef {import("./agent.js").LegalPacket} LegalPacket */
+/** @typedef {import("./agent.js").EquityAudit} EquityAudit */
 /** @typedef {import("./history.js").CaseSnapshot} CaseSnapshot */
 /** @typedef {import("./history.js").CaseSummary} CaseSummary */
-/** @typedef {"evidence" | "relief" | "memo"} BriefSection */
+/** @typedef {"open" | "excluded" | "relief" | "statutes"} EvidenceSection */
+
+const agent = createAdkAgent();
 
 /** @param {string} id */
 function byId(id) {
@@ -19,54 +20,275 @@ function byId(id) {
   return element;
 }
 
+/**
+ * @template {keyof HTMLElementTagNameMap} Tag
+ * @param {Tag} tag
+ * @param {string} [style]
+ * @param {string} [text]
+ * @returns {HTMLElementTagNameMap[Tag]}
+ */
+function node(tag, style, text) {
+  const element = document.createElement(tag);
+  if (style) element.className = style;
+  if (text) element.textContent = text;
+  return element;
+}
+
+/** @param {string} label @param {string} style @param {() => void} action */
+function button(label, style, action) {
+  const element = node("button", style, label);
+  element.type = "button";
+  element.addEventListener("click", action);
+  return element;
+}
+
 const intakeForm = /** @type {HTMLFormElement} */ (byId("intake-form"));
 const block = /** @type {HTMLInputElement} */ (byId("block"));
-const hearingDate = /** @type {HTMLInputElement} */ (byId("hearing-date"));
+const hearing = /** @type {HTMLInputElement} */ (byId("hearing-date"));
+const property = /** @type {HTMLSelectElement} */ (byId("property-type"));
 const description = /** @type {HTMLTextAreaElement} */ (byId("description"));
-const chatForm = /** @type {HTMLFormElement} */ (byId("chat-form"));
+const review = /** @type {HTMLButtonElement} */ (byId("review-intake"));
 const question = /** @type {HTMLInputElement} */ (byId("question"));
-const reviewButton = /** @type {HTMLButtonElement} */ (byId("review-intake"));
-const intakeToggle = /** @type {HTMLButtonElement} */ (byId("toggle-intake"));
-const intakeExcerpt = byId("intake-excerpt");
-const sendButton = /** @type {HTMLButtonElement} */ (byId("send-question"));
-const newButton = /** @type {HTMLButtonElement} */ (byId("new-intake"));
-const historyButton = /** @type {HTMLButtonElement} */ (byId("recent-cases"));
-const historyDialog = /** @type {HTMLDialogElement} */ (byId("case-history"));
+const send = /** @type {HTMLButtonElement} */ (byId("send-question"));
+const newButtons = [byId("new-intake"), byId("another-intake")].map(element => /** @type {HTMLButtonElement} */ (element));
 const historyList = byId("history-list");
-const historyNote = byId("history-note");
 const messages = byId("messages");
 const suggestions = byId("suggestions");
-const tabs = byId("brief-sections");
-const overview = byId("brief-overview");
-const briefContent = byId("brief-content");
-const citationStatus = byId("citation-status");
+const tabs = byId("evidence-tabs");
+const evidenceContent = byId("evidence-content");
+const stageIntake = byId("stage-intake");
+const stageTriage = byId("stage-triage");
 
 /** @type {AgentTurn | null} */
 let turn = null;
 /** @type {Intake | null} */
-let reviewedIntake = null;
-let historyView = 0;
-let intakeExpanded = true;
-/** @type {BriefSection} */
-let activeSection = "evidence";
-/** @type {"review" | "follow-up" | null} */
+let activeIntake = null;
+/** @type {CaseSummary[]} */
+let saved = [];
+/** @type {EvidenceSection} */
+let section = "open";
+/** @type {string | null} */
+let selected = null;
+/** @type {"review" | "follow-up" | "history" | null} */
 let pending = null;
+let turns = 0;
+let historyRequest = 0;
 
-/**
- * @template {keyof HTMLElementTagNameMap} Tag
- * @param {Tag} tag
- * @param {string} [className]
- * @param {string} [content]
- * @returns {HTMLElementTagNameMap[Tag]}
- */
-function node(tag, className, content) {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  if (content) element.textContent = content;
+const map = createTriageMap(id => selectEvidence(id, true));
+const urgency = {
+  CRITICAL_72H: {label: "Critical · ≤72h", className: "critical"},
+  HIGH_14D: {label: "High · ≤14d", className: "warning"},
+  STANDARD: {label: "Standard", className: "neutral"},
+  UNKNOWN: {label: "Date unknown", className: "neutral"},
+};
+const nycDate = new Intl.DateTimeFormat("en-CA", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/New_York" });
+const historyDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" });
+const historyTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
+
+/** @param {string} date @param {string} [tier] */
+function urgencyFor(date, tier) {
+  if (tier && tier !== "UNKNOWN" && Object.hasOwn(urgency, tier)) return urgency[/** @type {keyof typeof urgency} */ (tier)];
+  if (!date) return urgency.UNKNOWN;
+  const days = (Date.parse(date) - Date.parse(nycDate.format(new Date()))) / 86_400_000;
+  return days <= 3 ? urgency.CRITICAL_72H : days <= 14 ? urgency.HIGH_14D : urgency.STANDARD;
+}
+
+/** @param {HTMLElement} target @param {string} date @param {string} [tier] */
+function setUrgency(target, date, tier) {
+  const status = urgencyFor(date, tier);
+  target.className = "tag " + status.className;
+  target.textContent = status.label;
+}
+
+/** @param {string} date */
+function hearingLabel(date) {
+  if (!date) return "Hearing date unknown";
+  const parsed = new Date(date + "T00:00:00");
+  return "Hearing " + new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(parsed);
+}
+
+/** @param {string} id @param {string} text */
+function status(id, text) {
+  const element = byId(id);
+  element.textContent = text;
+  element.hidden = !text;
+}
+
+function updateControls() {
+  const busy = pending !== null;
+  for (const input of [block, hearing, property, description, review, ...newButtons]) input.disabled = busy;
+  for (const entry of historyList.querySelectorAll("button")) entry.disabled = busy;
+  review.textContent = pending === "review" ? "Reviewing case…" : "Review case & open 3D triage";
+  question.disabled = send.disabled = busy || !turn;
+  for (const reply of messages.querySelectorAll("button")) {
+    if (reply.hasAttribute("data-quick-reply")) reply.disabled = busy || reply.closest(".message") !== messages.lastElementChild;
+  }
+  for (const action of suggestions.querySelectorAll("button")) action.disabled = busy;
+  status("chat-status", pending === "follow-up" ? "Housing Navigator is reviewing your question…" : "");
+  status("intake-status", pending === "review" ? "Searching BigQuery for housing records, screening evidence, and checking relief programs…" : "");
+  intakeForm.setAttribute("aria-busy", String(pending === "review"));
+  byId("chat-form").setAttribute("aria-busy", String(pending === "follow-up"));
+}
+
+/** @param {string} date @param {string} descriptionText */
+function showIntake(date = "", descriptionText = "") {
+  turn = null;
+  activeIntake = null;
+  turns = 0;
+  section = "open";
+  selected = null;
+  map.reset();
+  intakeForm.reset();
+  hearing.value = date;
+  description.value = descriptionText;
+  messages.replaceChildren();
+  suggestions.replaceChildren();
+  question.value = "";
+  stageIntake.hidden = false;
+  stageTriage.hidden = true;
+  byId("step-intake").setAttribute("aria-current", "step");
+  byId("step-triage").removeAttribute("aria-current");
+  setUrgency(byId("urgency-preview"), hearing.value);
+  status("intake-error", "");
+  status("chat-error", "");
+  renderHistory();
+  renderMemory();
+  updateControls();
+}
+
+/** @param {CaseSnapshot} snapshot */
+function showCase({ intake, turn: next, messages: entries }) {
+  turn = next;
+  activeIntake = intake;
+  turns = entries.filter(entry => entry.role === "assistant").length;
+  section = "open";
+  selected = null;
+  map.reset();
+  messages.replaceChildren();
+  question.value = "";
+  stageTriage.hidden = false;
+  stageIntake.hidden = true;
+  byId("step-triage").setAttribute("aria-current", "step");
+  byId("step-intake").removeAttribute("aria-current");
+  status("chat-error", "");
+  for (const entry of entries) {
+    if (entry.role === "assistant") appendTurn(entry.turn);
+    else appendUserMessage(entry.text);
+  }
+  renderCase();
+  byId("case-title").focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+}
+
+/** @param {string} label @param {string} prompt @param {boolean} quickReply */
+function promptButton(label, prompt, quickReply) {
+  const element = button(label, "suggestion", () => void sendQuestion(prompt));
+  if (quickReply) element.dataset.quickReply = "";
   return element;
 }
 
-/** @param {string} label @param {string | undefined} url */
+/** @param {string} text */
+function appendUserMessage(text) {
+  const message = node("article", "message user");
+  message.append(node("strong", "message-label", "You"), node("p", "claim", text));
+  messages.append(message);
+}
+
+/** @param {AgentTurn} result */
+function appendTurn(result) {
+  const message = node("article", "message assistant");
+  message.append(node("strong", "message-label", "Housing Navigator"), node("p", "claim", result.reply));
+  for (const item of result.questions ?? []) {
+    const prompt = node("div", "clarifying-question");
+    const quickReplies = node("div", "suggestions");
+    prompt.append(node("p", "claim", item.question));
+    for (const reply of item.quickReplies) {
+      quickReplies.append(promptButton(reply, item.question + " " + reply, true));
+    }
+    if (quickReplies.childElementCount) prompt.append(quickReplies);
+    message.append(prompt);
+  }
+  if (result.packet) message.append(renderPacket(result.packet, false));
+  if (result.equityAudit) message.append(renderAudit(result.equityAudit));
+  if (result.activity?.length) {
+    const activity = node("details", "activity");
+    const list = node("ul", "activity-list");
+    for (const step of result.activity) list.append(node("li", "", step.label + " · " + step.detail));
+    activity.append(node("summary", "", "What the agent checked"), list);
+    message.append(activity);
+  }
+  messages.append(message);
+  messages.scrollTop = messages.scrollHeight;
+}
+
+/** @param {number | null | undefined} value @param {string} suffix */
+function metric(value, suffix = "") {
+  return typeof value === "number" ? new Intl.NumberFormat("en-US", {maximumFractionDigits: 1}).format(value) + suffix : "—";
+}
+
+/** @param {EquityAudit} audit */
+function renderAudit(audit) {
+  const block = node("section", "response-detail");
+  const cards = node("div", "audit-cohorts");
+  const names = { selected_tracts: "Selected tracts", metro_baseline: "Metro baseline", silent_distress_unselected: "Silent distress tracts" };
+  for (const group of audit.cohorts ?? []) {
+    const cohort = node("article", "evidence-card");
+    const title = names[/** @type {keyof typeof names} */ (group.cohort)] ?? group.cohort;
+    cohort.append(node("h4", "", title));
+    cohort.append(metricList([
+      ["Tracts", metric(group.tract_count)],
+      ["Severe rent burden (ACS)", metric(group.avg_severe_rent_burden_pct, "%")],
+      ["Avg. open 311", metric(group.avg_open_res_311)],
+      ["Avg. filings [Modeled]", metric(group.avg_annual_filings_modeled)],
+    ]));
+    cards.append(cohort);
+  }
+  block.append(node("h3", "", "Equity audit"), cards, node("p", "claim", audit.key_finding));
+  if (audit.outreach_recommendation) block.append(node("p", "record-detail", "Outreach: " + audit.outreach_recommendation));
+  return block;
+}
+
+/** @param {string} content */
+function packetText(content) {
+  const body = node("div", "packet-copy");
+  for (const line of content.split(/\r?\n/).map(line => line.trim()).filter(Boolean)) {
+    const heading = /^#{1,6} +(.+)$/.exec(line);
+    const item = /^[-*] (\[[ xX]\] )?(.+)$/.exec(line);
+    const text = (heading?.[1] ?? item?.[2] ?? line).replace(/\*\*(.+?)\*\*/g, "$1");
+    body.append(node(heading ? "h4" : "p", item ? "packet-item" : "", (item?.[1] ? "□ " : item ? "• " : "") + text));
+  }
+  return body;
+}
+
+/** @param {LegalPacket} packet @param {boolean} printing */
+function renderPacket(packet, printing) {
+  const panel = node("section", "response-detail");
+  const list = node("ul", "checklist");
+  for (const item of packet.tenant_checklist_items ?? []) {
+    const step = node("li", "", item.step);
+    step.append(node("p", "record-meta", [item.owner, item.deadline].filter(Boolean).join(" · ")));
+    list.append(step);
+  }
+  panel.append(node("h3", "", packet.title || "Printable legal packet"));
+  if (packet.writing_standard) panel.append(node("p", "record-meta", packet.writing_standard));
+  if (!printing) {
+    panel.append(button("Print legal packet", "button secondary print-button", () => {
+      byId("print-packet").replaceChildren(renderPacket(packet, true));
+      window.print();
+    }));
+  }
+  if (list.childElementCount) panel.append(node("h4", "", "Tenant action checklist"), list);
+  if (packet.tenant_handout_markdown) {
+    panel.append(node("h4", "", "Tenant handout"), packetText(packet.tenant_handout_markdown));
+  }
+  if (packet.attorney_brief_markdown) {
+    panel.append(node("h4", "", "Attorney brief"), packetText(packet.attorney_brief_markdown));
+  }
+  panel.append(node("footer", "record-meta packet-disclaimer", packet.disclaimer || "For legal-aid triage and attorney review. This packet does not provide formal legal advice."));
+  return panel;
+}
+
+/** @param {string} label @param {string} [url] */
 function sourceLink(label, url) {
   if (!url || !URL.canParse(url)) return null;
   const parsed = new URL(url);
@@ -78,524 +300,303 @@ function sourceLink(label, url) {
   return link;
 }
 
-/** @param {string} date */
-function dateLabel(date) {
-  const parsed = new Date(date + "T00:00:00");
-  return Number.isNaN(parsed.getTime())
-    ? ""
-    : new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric" }).format(parsed);
-}
-
-/** @param {"assistant" | "user"} role */
-function messageFrame(role) {
-  const message = node("div", "message " + role);
-  message.append(node("strong", "message-label", role === "user" ? "You" : "Housing Navigator"));
-  return message;
-}
-
-/** @param {HTMLElement} message */
-function appendMessage(message) {
-  messages.append(message);
-  messages.scrollTop = messages.scrollHeight;
-}
-
-/** @param {AgentTurn} result */
-function addAgentMessage(result) {
-  const message = messageFrame("assistant");
-  const parts = result.replyParts?.length ? result.replyParts : [{ text: result.reply, citations: [] }];
-  for (const part of parts) {
-    const claim = node("p", "claim", part.text);
-    for (const citation of part.citations) {
-      const link = node("button", "citation", citation.label);
-      link.type = "button";
-      link.setAttribute("aria-label", "Show source: " + citation.label);
-      link.addEventListener("click", () => openCitation(citation, result.brief));
-      claim.append(" ", link);
-    }
-    message.append(claim);
-  }
-  appendMessage(message);
-}
-
-/** @param {CaseMessage} entry */
-function showMessage(entry) {
-  if (entry.role === "assistant") {
-    addAgentMessage(entry.turn);
-  } else {
-    const message = messageFrame("user");
-    message.append(node("p", "", entry.text));
-    appendMessage(message);
-  }
-}
-
-/** @param {string} id @param {string} text */
-function setError(id, text) {
-  const error = byId(id);
-  error.textContent = text;
-  error.hidden = !text;
-}
-
-function updateControls() {
-  newButton.disabled = pending !== null;
-  historyButton.disabled = pending !== null;
-  reviewButton.disabled = pending !== null;
-  reviewButton.textContent = pending === "review" ? "Reviewing…" : "Review case";
-  intakeForm.hidden = !intakeExpanded;
-  reviewButton.hidden = !intakeExpanded;
-  byId("intake-actions").hidden = !intakeExpanded;
-  intakeToggle.hidden = !turn;
-  intakeToggle.disabled = pending !== null;
-  intakeToggle.setAttribute("aria-expanded", String(intakeExpanded));
-  intakeToggle.textContent = intakeExpanded ? "Hide intake" : "View intake";
-  intakeExcerpt.hidden = intakeExpanded || !reviewedIntake;
-  intakeExcerpt.textContent = reviewedIntake?.description ?? "";
-  for (const input of [block, hearingDate, description]) input.disabled = pending !== null;
-  question.disabled = !turn || pending !== null;
-  question.placeholder = turn ? "Ask about this case…" : "Review a case to ask a question";
-  sendButton.disabled = question.disabled;
-  sendButton.textContent = pending === "follow-up" ? "Sending…" : "Send";
-
-  const defaultPrompts = turn?.brief.excluded.length
-    ? ["Why were records excluded?", "What proof is missing?", "Which relief options might fit?"]
-    : ["What evidence should I collect?", "Which relief options might fit?"];
-  suggestions.replaceChildren();
-  if (turn) {
-    const prompts = turn.suggestions ?? defaultPrompts.map((label) => ({ label, prompt: label }));
-    for (const { label, prompt } of prompts) {
-      const button = node("button", "suggestion", label);
-      button.type = "button";
-      button.disabled = pending !== null;
-      button.addEventListener("click", () => void sendQuestion(prompt));
-      suggestions.append(button);
-    }
-  }
+/** @param {string} id @param {string} title @param {string[]} metadata @param {string} detail @param {string} badge @param {string} style */
+function evidenceCard(id, title, metadata, detail, badge, style) {
+  const card = node("article", "evidence-card");
+  const heading = node("div", "card-heading");
+  heading.append(node("h3", "", title), node("span", "tag " + style, badge));
+  const reference = node("p", "record-meta");
+  reference.append(node("span", "record-reference", id));
+  const context = metadata.filter(Boolean).join(" · ");
+  if (context) reference.append(" · " + context);
+  card.append(heading, reference, node("p", "record-detail", detail));
+  const locate = button("Show on map", "source-link map-focus", () => selectEvidence(id));
+  locate.dataset.record = id;
+  locate.setAttribute("aria-label", "Show " + id + " on map");
+  card.dataset.recordCard = id;
+  card.append(locate);
+  return card;
 }
 
 /** @param {Brief} brief */
-function renderEvidence(brief) {
-  const section = node("section", "brief-section");
-  if (brief.evidenceStatus === "pending") {
-    section.append(node("h3", "", "Evidence review pending"), node("p", "record-detail", "Continue the conversation to review city records."));
-    return section;
-  }
-  section.append(node("h3", "", "Open residential complaints"));
-  if (brief.complaints.length) {
-    const evidence = node("div", "evidence-grid grid");
-    for (const complaint of brief.complaints) {
-      const card = node("article", "evidence-card min-w-0");
-      card.id = citationKey("complaint", complaint.id);
-      const cardTitle = node("div", "card-heading");
-      cardTitle.append(node("h4", "", complaint.title), node("span", "tag positive", "Open"));
-      const reference = node("p", "record-meta");
-      reference.append(
-        node("span", "record-reference", complaint.id),
-        " · " + [complaint.block, complaint.inspectionStatus].filter(Boolean).join(" · "),
-      );
-      card.append(
-        cardTitle,
-        reference,
-        node("p", "record-detail", complaint.detail),
-      );
-      const source = sourceLink("View source", complaint.sourceUrl);
-      if (source) card.append(source);
-      evidence.append(card);
+function reliefCards(brief) {
+  const panel = node("div", "evidence-list");
+  const groups = [
+    { title: "Open habitability case required", items: brief.relief.filter(program => program.status === "Possible fit" && program.requiresOpenCase === true) },
+    { title: "No open habitability case required", items: brief.relief.filter(program => program.status === "Possible fit" && program.requiresOpenCase === false) },
+    { title: "Open-case requirement unconfirmed", items: brief.relief.filter(program => program.status === "Possible fit" && program.requiresOpenCase == null) },
+    { title: "Ineligible or missing proof", items: brief.relief.filter(program => program.status !== "Possible fit") },
+  ];
+  for (const group of groups) {
+    if (!group.items.length) continue;
+    panel.append(node("h3", "section-subtitle", group.title));
+    for (const program of group.items) {
+      const card = node("article", "evidence-card");
+      card.append(node("h4", "", program.title));
+      if (program.agency) card.append(node("p", "record-meta", program.agency));
+      card.append(node("p", "record-detail", program.condition));
+      const link = program.status === "Possible fit" && sourceLink("Open application ↗", program.intakeUrl);
+      if (link) card.append(link);
+      panel.append(card);
     }
-    section.append(evidence);
-  } else {
-    const empty = node("div", "empty-evidence");
-    empty.append(node("strong", "", "No open 311 match found"), node("p", "", "The tenant’s report still needs review. Use the next steps to gather additional evidence."));
-    section.append(empty);
   }
-  if (brief.excluded.length) {
-    const excluded = node("details", "excluded");
-    const records = node("ul", "excluded-list");
-    for (const record of brief.excluded) {
-      const item = node("li", "", record.id + (record.isPlantedDecoy ? " · Planted case" : "") + " · " + record.reason);
-      item.id = citationKey("excluded", record.id);
-      records.append(item);
-    }
-    const caption = brief.excluded.length === 1 ? "Why 1 record was excluded" : "Why " + brief.excluded.length + " records were excluded";
-    excluded.append(node("summary", "", caption), records);
-    section.append(excluded);
-  }
-  if (brief.evidentiaryBoundary) section.append(node("p", "record-detail", brief.evidentiaryBoundary));
-  return section;
+  return panel;
 }
 
-/** @param {Brief} brief */
-function renderRelief(brief) {
-  const section = node("section", "brief-section");
-  if (brief.evidenceStatus === "pending" && !brief.relief.length && !brief.statutes?.length) {
-    section.append(node("h3", "", "Relief review pending"), node("p", "record-detail", "Continue the intake to review relief programs and housing rules."));
-    return section;
-  }
-  section.append(node("h3", "", "Potential relief"));
-  for (const program of brief.relief) {
-    const card = node("article", "evidence-card");
-    if (program.id) card.id = citationKey("program", program.id);
-    const cardTitle = node("div", "card-heading");
-    cardTitle.append(node("h4", "", program.title), node("span", "tag " + (program.status === "Possible fit" ? "positive" : "warning"), program.status));
-    card.append(cardTitle);
-    if (program.agency) card.append(node("p", "record-meta", program.agency));
-    if (program.requiresOpenCase) card.append(node("p", "record-meta", "Open habitability case required"));
-    card.append(node("p", "record-detail", program.condition));
-    const links = node("div", "source-links");
-    const eligibility = sourceLink("Eligibility rules", program.sourceUrl);
-    const application = sourceLink("Apply", program.intakeUrl);
-    if (eligibility) links.append(eligibility);
-    if (application) links.append(application);
-    if (links.childElementCount) card.append(links);
-    section.append(card);
-  }
-  if (brief.statutes?.length) {
-    section.append(node("h3", "section-subtitle", "Housing rules"));
-    for (const rule of brief.statutes) {
-      const card = node("article", "rule-source");
-      card.id = citationKey("statute", rule.citation);
-      card.append(node("h4", "", rule.title), node("p", "record-meta", rule.citation), node("p", "record-detail", rule.rule));
-      section.append(card);
-    }
-    return section;
-  }
-  if (!brief.housingRule) return section;
-  const rule = node("article", "rule-source");
-  rule.id = citationKey("statute", brief.housingRuleCitation);
-  rule.append(node("h3", "", "Housing rule"));
-  if (brief.housingRuleCitation) rule.append(node("p", "record-meta", brief.housingRuleCitation));
-  rule.append(node("p", "record-detail", brief.housingRule));
-  const ruleSource = sourceLink("View official text", brief.housingRuleUrl);
-  if (ruleSource) rule.append(ruleSource);
-  section.append(rule);
-  return section;
-}
-
-/** @param {Brief} brief */
-function renderMemo(brief) {
-  const section = node("section", "brief-section");
-  const nextSteps = node("ol", "next-steps");
-  for (const step of brief.nextSteps) nextSteps.append(node("li", "", step));
-  section.append(
-    node("h3", "", "Draft for attorney review"),
-    node("p", "draft-memo", brief.memo || "Request a printable packet in the conversation to draft the attorney memo."),
-  );
-  if (brief.checklist?.length) {
-    const checklist = node("ul", "checklist");
-    for (const item of brief.checklist) {
-      const step = node("li");
-      step.append(node("p", "", item.step), node("p", "record-meta", item.owner + " · " + item.deadline));
-      checklist.append(step);
-    }
-    section.append(node("h3", "section-subtitle", "Tenant action checklist"), checklist);
-  }
-  if (brief.tenantHandout) {
-    const handout = node("details", "excluded");
-    handout.append(node("summary", "", "Tenant handout"), node("p", "draft-memo", brief.tenantHandout));
-    section.append(handout);
-  }
-  if (brief.tractContext) {
-    const tract = node("article", "rule-source");
-    tract.id = citationKey("tract", brief.tractGeoid);
-    tract.append(node("h3", "", "Tract context"), node("p", "record-detail", brief.tractContext));
-    const sources = node("div", "source-links");
-    for (const source of brief.tractSources ?? []) {
-      sources.append(sourceLink(source.label, source.url) ?? node("span", "record-meta", source.label));
-    }
-    if (sources.childElementCount) tract.append(sources);
-    section.append(tract);
-  }
-  if (brief.nextSteps.length) section.append(node("h3", "section-subtitle", "Evidence checklist"), nextSteps);
-  return section;
-}
-
-const sectionRenderers = { evidence: renderEvidence, relief: renderRelief, memo: renderMemo };
-
-/** @type {Record<Citation["kind"], BriefSection>} */
-const citationSections = { complaint: "evidence", excluded: "evidence", program: "relief", statute: "relief", tract: "memo" };
-
-/** @param {Citation["kind"]} kind @param {string} [id] */
-function citationKey(kind, id = "") {
-  return "source-" + kind + "-" + id;
-}
-
-/** @param {Citation} citation @param {Brief} citedBrief */
-function openCitation(citation, citedBrief) {
-  if (!Object.hasOwn(citationSections, citation.kind)) return;
-  const section = citationSections[citation.kind];
-  citationStatus.hidden = true;
-  citationStatus.replaceChildren();
-  activeSection = section;
-  renderBrief();
-  const key = citationKey(citation.kind, citation.id);
-  /** @type {Element | null} */
-  let target = document.getElementById(key);
-  if (!target) {
-    const earlier = sectionRenderers[section](citedBrief);
-    target = [...earlier.querySelectorAll("[id]")].find((item) => item.id === key) ?? null;
-    citationStatus.append(node("p", "", "Reference from an earlier reply: " + citation.label + "."));
-    citationStatus.hidden = false;
-    if (!target) {
-      citationStatus.scrollIntoView({ block: "nearest" });
-      return;
-    }
-    if (target instanceof HTMLLIElement) {
-      const list = node("ul", "excluded-list");
-      list.append(target);
-      citationStatus.append(list);
-    } else {
-      citationStatus.append(target);
-    }
-  }
-  target.closest("details")?.setAttribute("open", "");
-  target.setAttribute("tabindex", "-1");
-  if (target instanceof HTMLElement) target.focus({ preventScroll: true });
-  target.scrollIntoView({ block: "nearest" });
-}
-
-function renderBrief() {
+function renderEvidence() {
   const brief = turn?.brief;
-  tabs.hidden = !brief;
-  overview.hidden = !brief;
-  const status = byId("brief-status");
-  status.hidden = !brief;
-  const hearing = brief ? dateLabel(brief.hearingDate) : "";
-  const hearingTag = byId("brief-hearing");
-  hearingTag.hidden = !hearing;
-  hearingTag.textContent = hearing ? "Hearing " + hearing : "";
-  const urgencyTag = byId("brief-urgency");
-  urgencyTag.hidden = !brief?.urgency;
-  urgencyTag.textContent = brief?.urgency ?? "";
-  byId("metro").textContent = brief?.metro ?? "Intake workspace";
-  byId("workspace-title").textContent = brief?.block ?? "New housing intake";
-  if (!brief) {
-    citationStatus.hidden = true;
-    const empty = node("div", "brief-empty");
-    empty.append(
-      node("div", "empty-icon", "▤"),
-      node("h3", "", pending === "review" ? "Preparing the brief…" : "Start with a tenant intake"),
-      node("p", "", "The brief will show 311 evidence, possible relief, and what to collect next."),
-    );
-    briefContent.replaceChildren(empty);
-    return;
-  }
-  const evidenceCount = byId("evidence-count");
-  const reliefCount = byId("relief-count");
-  evidenceCount.hidden = reliefCount.hidden = brief.evidenceStatus === "pending";
-  evidenceCount.textContent = String(brief.complaints.length);
-  reliefCount.textContent = String(brief.relief.length);
-  const summary = node("div", "brief-summary grid");
-  const narrative = node("div", "case-summary");
-  narrative.append(node("h3", "", "Case summary"), node("p", "", brief.summary));
-  summary.append(narrative);
-  const nextStep = brief.nextSteps[0];
-  if (nextStep) {
-    const action = node("div", "next-action");
-    action.append(node("h3", "", "What to collect next"), node("p", "", nextStep));
-    summary.append(action);
-  }
-  const wasOpen = overview.querySelector("details")?.open ?? false;
-  overview.replaceChildren(summary);
-  if (turn?.activity?.length) {
-    const activity = node("details", "activity");
-    activity.open = wasOpen;
-    activity.append(node("summary", "", "What the agent checked"));
-    const steps = node("ul", "activity-list");
-    for (const step of turn.activity) {
-      const item = node("li");
-      item.append(node("strong", "", step.label), node("p", "", step.detail));
-      steps.append(item);
-    }
-    activity.append(steps);
-    overview.append(activity);
-  }
+  if (!brief) return;
   for (const tab of tabs.querySelectorAll("button")) {
-    tab.setAttribute("aria-pressed", String(tab.dataset.section === activeSection));
+    tab.setAttribute("aria-pressed", String(tab.dataset.section === section));
   }
-  briefContent.replaceChildren(sectionRenderers[activeSection](brief));
+  const list = node("div", "evidence-list");
+  let empty = "";
+  if (section === "open") {
+    for (const record of brief.complaints) {
+      list.append(evidenceCard(record.id, record.title, [record.block, record.inspectionStatus ?? ""], record.detail, "Open 311", "positive"));
+    }
+    empty = brief.silentDistress
+      ? "No open 311 records corroborated this block. The tenant’s report still needs review."
+      : "No open 311 records in this review.";
+  } else if (section === "excluded") {
+    for (const record of brief.excluded) {
+      list.append(evidenceCard(record.id, record.isPlantedDecoy ? "Rejected decoy" : "Excluded record", [record.block ?? ""], record.reason, "Excluded", "warning"));
+    }
+    empty = "No excluded records in this review.";
+  } else if (section === "relief") {
+    list.append(...reliefCards(brief).childNodes);
+    empty = "No relief matches in this review.";
+  } else {
+    for (const rule of brief.statutes ?? []) {
+      const card = node("article", "evidence-card");
+      card.append(node("h3", "", rule.title), node("p", "record-reference", rule.citation), node("p", "record-detail", rule.rule));
+      list.append(card);
+    }
+    empty = "No statutes in this review.";
+  }
+  if (!list.childElementCount) {
+    list.append(node("p", "empty-evidence", brief.evidenceStatus === "pending" ? "Continue the intake to review evidence." : empty));
+  }
+  evidenceContent.replaceChildren(list);
+  status("evidence-boundary", brief.evidentiaryBoundary ||
+    "100-block 311 records corroborate block or building history only. They do not establish conditions inside a tenant’s unit.");
+  updateSelectedCard();
 }
 
-function clearCase() {
-  turn = null;
-  reviewedIntake = null;
-  intakeExpanded = true;
-  activeSection = "evidence";
-  overview.replaceChildren();
-  messages.replaceChildren(node("p", "chat-empty", "Review a case to start the conversation."));
-  question.value = "";
-  setError("intake-error", "");
-  setError("chat-error", "");
-  updateControls();
-  renderBrief();
+function updateSelectedCard() {
+  for (const card of evidenceContent.querySelectorAll("article")) {
+    const active = card.dataset.recordCard === selected;
+    card.classList.toggle("is-selected", active);
+    card.querySelector("button")?.setAttribute("aria-pressed", String(active));
+  }
 }
 
-async function reviewCase(focusBrief = false) {
-  if (pending || !intakeForm.reportValidity()) return;
-  const intake = { block: block.value.trim(), hearingDate: hearingDate.value, description: description.value.trim() };
-  if (!intake.block || !intake.description) {
-    setError("intake-error", "Enter a street block and describe what happened.");
+/** @param {string} id @param {boolean} [fromMap] */
+function selectEvidence(id, fromMap = false) {
+  if (!turn) return;
+  selected = id;
+  const next = turn.brief.excluded.some(record => record.id === id) ? "excluded" : "open";
+  if (!fromMap) map.select(id);
+  if (section !== next) {
+    section = next;
+    renderEvidence();
+  } else {
+    updateSelectedCard();
+  }
+  if (fromMap) {
+    const match = [...evidenceContent.querySelectorAll("button")].find(element => element.dataset.record === id);
+    match?.scrollIntoView({ block: "nearest" });
+  }
+}
+
+/** @param {string[][]} rows */
+function metricList(rows) {
+  const list = node("dl", "memory-list");
+  for (const [label, value] of rows) {
+    const row = node("div", "memory-row");
+    row.append(node("dt", "", label), node("dd", "", value));
+    list.append(row);
+  }
+  return list;
+}
+
+function renderMemory() {
+  const state = byId("session-state");
+  if (!turn || !activeIntake) {
+    state.replaceChildren(node("p", "record-detail", "Start an intake to see case details and conversation activity."));
     return;
   }
-  clearCase();
-  pending = "review";
-  updateControls();
-  renderBrief();
+  const brief = turn.brief;
+  const reviewed = brief.evidenceStatus === "complete";
+  const id = node("code", "session-id", turn.sessionId);
+  state.replaceChildren(id, metricList([
+    ["Census tract", brief.tractGeoid || "Pending"],
+    ["Hearing urgency", urgencyFor(activeIntake.hearingDate, brief.urgencyTier).label],
+    ["Open 311", reviewed ? String(brief.complaints.length) : "Pending"],
+    ["Rejected decoys", reviewed ? String(brief.excluded.filter(record => record.isPlantedDecoy).length) : "Pending"],
+    ["Agent turns", String(turns)],
+    ["Printable checklist", brief.packet ? "Ready" : "Not requested"],
+  ]));
+}
+
+function renderCase() {
+  if (!turn || !activeIntake) return;
+  const brief = turn.brief;
+  byId("case-title").textContent = brief.block;
+  setUrgency(byId("case-urgency"), activeIntake.hearingDate, brief.urgencyTier);
+  const meta = [brief.borough, hearingLabel(activeIntake.hearingDate), brief.tractGeoid && "Tract " + brief.tractGeoid].filter(Boolean);
+  byId("case-meta").textContent = meta.join(" · ");
+  byId("case-intake").textContent = [activeIntake.propertyType, activeIntake.description].filter(Boolean).join(" · ");
+  suggestions.replaceChildren();
+  if (turn.mode !== "clarify") {
+    const actions = new Map((turn.suggestions ?? []).map(action => [action.label.toLowerCase(), action]));
+    for (const label of ["Generate printable legal checklist", "Why were decoys rejected?", "Run post-output Equity Audit"]) {
+      actions.set(label.toLowerCase(), {label, prompt: label});
+    }
+    for (const { label, prompt } of actions.values()) suggestions.append(promptButton(label, prompt, false));
+  }
+  renderEvidence();
+  renderMemory();
+  renderHistory();
+  map.update(brief);
+}
+
+/** @param {CaseSummary} entry */
+function historyEntry(entry) {
+  const item = node("li");
+  const address = entry.block;
+  const timestamp = new Date(entry.updatedAt);
+  const label = nycDate.format(timestamp) === nycDate.format(new Date()) ? historyTime.format(timestamp) : historyDate.format(timestamp);
+  const open = button("", "history-item", () => void reopen(entry.sessionId));
+  const badge = node("span");
+  setUrgency(badge, entry.hearingDate);
+  open.disabled = pending !== null;
+  if (turn?.sessionId === entry.sessionId) open.setAttribute("aria-current", "true");
+  open.append(node("strong", "history-address", address), node("span", "history-meta", label), badge);
+  item.append(open);
+  return item;
+}
+
+function renderHistory() {
+  historyList.replaceChildren();
+  const today = nycDate.format(new Date());
+  const todays = saved.filter(entry => nycDate.format(new Date(entry.updatedAt)) === today);
+  const older = saved.filter(entry => nycDate.format(new Date(entry.updatedAt)) !== today);
+  if (!todays.length) historyList.append(node("li", "history-empty", "No completed intakes today."));
+  for (const entry of todays) historyList.append(historyEntry(entry));
+  if (older.length) historyList.append(node("li", "history-label", "Earlier sessions"));
+  for (const entry of older) historyList.append(historyEntry(entry));
+}
+
+async function refreshHistory() {
+  const request = ++historyRequest;
   try {
-    turn = await agent.review(intake);
-    reviewedIntake = intake;
-    intakeExpanded = false;
-    messages.replaceChildren();
-    showMessage({ role: "assistant", turn });
+    const cases = await agent.listCases();
+    if (request !== historyRequest) return;
+    saved = cases;
+    status("history-error", "");
+    renderHistory();
+  } catch {
+    if (request === historyRequest) status("history-error", "Couldn’t load saved cases.");
+  }
+}
+
+/** @param {string} id */
+async function reopen(id) {
+  if (pending || turn?.sessionId === id) return;
+  pending = "history";
+  status("history-error", "");
+  updateControls();
+  try {
+    showCase(await agent.loadCase(id));
   } catch (error) {
-    setError("intake-error", error instanceof Error ? error.message : "Couldn’t review the intake. Try again.");
+    status("history-error", error instanceof Error ? error.message : "Couldn’t open the saved case.");
+    historyList.querySelector("button")?.focus();
   } finally {
     pending = null;
     updateControls();
-    renderBrief();
-    if (turn && focusBrief) byId("brief-title").focus();
+  }
+}
+
+async function reviewCase() {
+  if (pending || !intakeForm.reportValidity()) return;
+  const intake = {
+    block: block.value.trim(),
+    hearingDate: hearing.value,
+    propertyType: /** @type {Intake["propertyType"]} */ (property.value),
+    description: description.value.trim(),
+  };
+  if (!intake.block || !intake.description) {
+    status("intake-error", "Enter a NYC street block and describe the housing conditions.");
+    return;
+  }
+  status("intake-error", "");
+  pending = "review";
+  updateControls();
+  try {
+    const result = await agent.review(intake);
+    showCase({ intake, turn: result, messages: [{ role: "assistant", turn: result }] });
+  } catch (error) {
+    status("intake-error", error instanceof Error ? error.message : "Couldn’t review the intake.");
+  } finally {
+    pending = null;
+    updateControls();
+    void refreshHistory();
   }
 }
 
 /** @param {string} text */
 async function sendQuestion(text) {
   const prompt = text.trim();
-  if (!turn || !reviewedIntake || !prompt || pending) return;
-  const intake = reviewedIntake;
+  if (pending || !turn || !activeIntake || !prompt) return;
+  const intake = activeIntake;
   pending = "follow-up";
-  setError("chat-error", "");
+  status("chat-error", "");
   updateControls();
   try {
-    const result = await agent.followUp(turn, prompt, intake);
-    turn = { ...result, activity: result.activity ?? turn.activity };
-    showMessage({ role: "user", text: prompt });
-    showMessage({ role: "assistant", turn });
+    turn = await agent.followUp(turn, prompt, intake);
+    turns++;
+    appendUserMessage(prompt);
+    appendTurn(turn);
     question.value = "";
-    renderBrief();
+    renderCase();
   } catch (error) {
     if (error instanceof CaseNotFoundError) {
-      clearCase();
-      fillIntake(intake);
-      setError("intake-error", "This case session ended. Review the intake again to continue.");
+      showIntake(intake.hearingDate, intake.description);
+      block.value = intake.block;
+      property.value = intake.propertyType ?? "Residential";
+      status("intake-error", "This case session ended. Review the intake again to continue.");
     } else {
-      setError("chat-error", error instanceof Error ? error.message : "Couldn’t send the question. Try again.");
+      status("chat-error", error instanceof Error ? error.message : "Couldn’t send the question.");
     }
   } finally {
     pending = null;
     updateControls();
-    (turn ? question : reviewButton).focus();
+    (turn ? question : review).focus();
+    void refreshHistory();
   }
 }
 
-/** @param {Intake} intake */
-function fillIntake(intake) {
-  block.value = intake.block;
-  hearingDate.value = intake.hearingDate;
-  description.value = intake.description;
-}
-
-/** @param {CaseSnapshot} snapshot */
-function restoreCase(snapshot) {
-  clearCase();
-  reviewedIntake = snapshot.intake;
-  fillIntake(snapshot.intake);
-  turn = snapshot.turn;
-  intakeExpanded = false;
-  messages.replaceChildren();
-  for (const entry of snapshot.messages) showMessage(entry);
-  updateControls();
-  renderBrief();
-}
-
-/** @param {CaseSummary[]} [saved] */
-function renderHistory(saved = []) {
-  const sorted = [...saved].sort((first, second) => second.updatedAt.localeCompare(first.updatedAt));
-  historyList.replaceChildren();
-  if (!sorted.length) {
-    historyList.append(node("li", "history-empty", "Review an intake to add your first case."));
-  }
-  for (const item of sorted) {
-    const row = node("li");
-    const button = node("button", "history-item");
-    button.type = "button";
-    button.append(node("strong", "", item.block));
-    const hearing = dateLabel(item.hearingDate);
-    const current = item.sessionId === turn?.sessionId;
-    const updated = new Date(item.updatedAt);
-    const updatedLabel = Number.isNaN(updated.getTime()) ? "" : new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(updated);
-    const details = [current ? "Current case" : "", hearing ? "Hearing " + hearing : "", updatedLabel ? "Updated " + updatedLabel : ""].filter(Boolean);
-    if (details.length) button.append(node("span", "", details.join(" · ")));
-    button.addEventListener("click", () => void selectCase(item));
-    row.append(button);
-    historyList.append(row);
-  }
-}
-
-/** @param {CaseSummary} item */
-async function selectCase(item) {
-  setError("history-error", "");
-  const view = ++historyView;
-  try {
-    historyNote.textContent = "Opening the saved case…";
-    const snapshot = await agent.loadCase(item.sessionId);
-    if (!historyDialog.open || view !== historyView) return;
-    restoreCase(snapshot);
-    historyDialog.close();
-    historyButton.focus();
-  } catch (error) {
-    if (!historyDialog.open || view !== historyView) return;
-    historyNote.textContent = "Select a case to reopen its intake, conversation, and brief.";
-    setError("history-error", error instanceof Error ? error.message : "Couldn’t reopen this case.");
-  }
-}
-
-async function openHistory() {
-  const view = ++historyView;
-  setError("history-error", "");
-  historyList.replaceChildren();
-  historyNote.textContent = "Looking for saved cases…";
-  historyDialog.showModal();
-  try {
-    const saved = await agent.listCases();
-    if (!historyDialog.open || view !== historyView) return;
-    historyNote.textContent = "Select a case to reopen its intake, conversation, and brief.";
-    renderHistory(saved);
-  } catch (error) {
-    if (!historyDialog.open || view !== historyView) return;
-    historyNote.textContent = "";
-    setError("history-error", error instanceof Error ? error.message : "Couldn’t load saved cases.");
-  }
-}
-
-intakeForm.addEventListener("submit", (event) => {
+for (const trigger of newButtons) trigger.addEventListener("click", () => {
+  if (stageIntake.hidden || block.value || hearing.value || description.value) showIntake();
+  byId("intake-title").focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+});
+hearing.addEventListener("input", () => setUrgency(byId("urgency-preview"), hearing.value));
+intakeForm.addEventListener("submit", event => {
   event.preventDefault();
-  void reviewCase(true);
+  void reviewCase();
 });
-intakeForm.addEventListener("input", () => {
-  if (turn) clearCase();
-  else setError("intake-error", "");
-});
-intakeToggle.addEventListener("click", () => {
-  intakeExpanded = !intakeExpanded;
-  updateControls();
-  if (intakeExpanded) block.focus();
-});
-chatForm.addEventListener("submit", (event) => {
+byId("chat-form").addEventListener("submit", event => {
   event.preventDefault();
   void sendQuestion(question.value);
 });
-newButton.addEventListener("click", () => {
-  intakeForm.reset();
-  clearCase();
-  block.focus();
-});
-historyButton.addEventListener("click", () => void openHistory());
 for (const tab of tabs.querySelectorAll("button")) {
   tab.addEventListener("click", () => {
-    const section = tab.dataset.section;
-    if (section === "evidence" || section === "relief" || section === "memo") {
-      activeSection = section;
-      citationStatus.hidden = true;
-      renderBrief();
-    }
+    section = /** @type {EvidenceSection} */ (tab.dataset.section);
+    renderEvidence();
   });
 }
-clearCase();
-byId("workspace-startup").hidden = true;
+
+showIntake();
+void refreshHistory();

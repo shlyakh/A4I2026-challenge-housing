@@ -1,6 +1,6 @@
 # Housing Navigator frontend
 
-The Node server serves the intake workspace and proxies case creation, case history, and conversation turns to the Housing Navigator ADK API. The frontend server authenticates to the private ADK service with its Cloud Run service account.
+The Node server serves the two-stage NYC intake workspace and proxies case creation, history, and conversation to the Housing Navigator ADK API. Its Cloud Run service account authenticates requests to the private ADK service.
 
 ## Local development
 
@@ -18,10 +18,12 @@ npm run build
 AGENT_SERVICE_URL=http://127.0.0.1:8000 PORT=4175 npm start
 ```
 
-Open [Housing Navigator](http://127.0.0.1:4175/). Enter a street block, the tenant's account, and a hearing date if available. **Review case** starts the case. The conversation accepts follow-ups, and **Recent cases** reopens previous intakes using the browser's protected session cookie.
+Open [Housing Navigator](http://127.0.0.1:4175/). Enter the NYC street block, property type, tenant's account, and optional court date. **Review case & open 3D triage** starts the conversation and evidence review. **Clinic sessions** reopens saved intakes using the browser's protected session cookie.
+
+The open and excluded records in the map come from the active ADK case. The isometric view works offline and shows generalized block locations and real tract boundaries where the starter data contains them. Buildings in that view are illustrative. Set `GOOGLE_MAPS_API_KEY` on the frontend runtime to enable optional photorealistic imagery. Use a separate Maps JavaScript API browser key restricted to the frontend website origins and the required Maps API. The browser loads this key from `/api/map-config`.
 
 ## Cloud Run
 
-Follow the [deployment guide](../infra/README.md). With Firestore enabled, ADK saves session events and state, including the intake and structured brief. The workspace can reopen cases after a refresh or a service restart. The browser cookie scopes access to that browser. Shared clinic task assignments use the separate [collaboration backend](../docs/SESSION_STATE_FIRESTORE.md).
+Follow the [deployment guide](../infra/README.md). With Firestore enabled, ADK saves the intake, conversation events, and structured brief. The browser cookie scopes access to saved cases. Shared clinic task assignments use the separate [collaboration backend](../docs/SESSION_STATE_FIRESTORE.md).
 
-The server exposes `POST /api/cases`, `GET /api/cases`, `GET /api/cases/{id}`, and `POST /run` on the same origin as the UI. It forwards only the allowed requests and sends the browser the formatted brief and tool summaries.
+The same-origin ADK routes are `POST /api/cases`, `GET /api/cases`, `GET /api/cases/{id}`, and `POST /run`. The proxy forwards the formatted brief and high-level tool summaries.

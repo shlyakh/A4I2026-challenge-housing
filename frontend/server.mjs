@@ -36,6 +36,7 @@ async function readJson(request) {
 function validIntake(intake) {
   return typeof intake?.block === "string" && intake.block.trim().length > 0 && intake.block.length <= 120 &&
     typeof intake.description === "string" && intake.description.trim().length > 0 && intake.description.length <= 1200 &&
+    (intake.propertyType === undefined || ["Residential", "Commercial"].includes(intake.propertyType)) &&
     typeof intake.hearingDate === "string" && /^(?:\d{4}-\d{2}-\d{2})?$/.test(intake.hearingDate);
 }
 
@@ -65,7 +66,7 @@ function projectEvents(events) {
   });
 }
 
-export function createFrontendServer({ agentUrl, upstreamFetch = fetch }) {
+export function createFrontendServer({ agentUrl, googleMapsApiKey, upstreamFetch = fetch }) {
   const agent = new URL(agentUrl);
   const local = agent.protocol === "http:" && ["127.0.0.1", "localhost"].includes(agent.hostname);
   if ((!local && agent.protocol !== "https:") || agent.username || agent.password ||
@@ -101,6 +102,10 @@ export function createFrontendServer({ agentUrl, upstreamFetch = fetch }) {
     const sending = method === "POST" && path === "/run";
 
     if (!opening && !listing && !savedCase && !sending) {
+      if (method === "GET" && path === "/api/map-config") {
+        // This key is intended for browsers and must have website and API restrictions.
+        return sendJson(response, 200, { apiKey: googleMapsApiKey || null });
+      }
       if (method === "GET" && path === "/healthz") return sendJson(response, 200, { status: "ok" });
       const contentType = path === "/" ? "text/html" : path === "/assets/app.css" ? "text/css" :
         /^\/src\/[a-z-]+\.js$/.test(path) ? "text/javascript" : null;
@@ -136,8 +141,8 @@ export function createFrontendServer({ agentUrl, upstreamFetch = fetch }) {
       }
       if (opening) {
         if (!validIntake(body)) return sendJson(response, 400, { error: "Enter a street block and describe what happened." });
-        const { block, hearingDate, description } = body;
-        agentRequest = { state: { intake: { block: block.trim(), hearingDate, description: description.trim() } } };
+        const { block, hearingDate, description, propertyType } = body;
+        agentRequest = { state: { intake: { block: block.trim(), hearingDate, description: description.trim(), propertyType } } };
       } else {
         const { sessionId, text } = body ?? {};
         if (typeof sessionId !== "string" || !sessionIdPattern.test(sessionId) ||
@@ -185,7 +190,7 @@ export function createFrontendServer({ agentUrl, upstreamFetch = fetch }) {
       console.error(timeout ? "ADK request timed out" : "ADK request failed");
       return sendJson(response, timeout ? 504 : 502, {
         error: timeout
-          ? "The agent took too long to respond. Check Recent cases before trying again."
+          ? "The agent took too long to respond. Check Clinic sessions before trying again."
           : "The ADK service is unavailable.",
       });
     }
@@ -193,5 +198,8 @@ export function createFrontendServer({ agentUrl, upstreamFetch = fetch }) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  createFrontendServer({ agentUrl: process.env.AGENT_SERVICE_URL }).listen(Number(process.env.PORT ?? 8080), "0.0.0.0");
+  createFrontendServer({
+    agentUrl: process.env.AGENT_SERVICE_URL,
+    googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY,
+  }).listen(Number(process.env.PORT ?? 8080), "0.0.0.0");
 }

@@ -10,7 +10,6 @@
 @theme inline {
   --color-canvas: var(--canvas);
   --color-surface: var(--paper);
-  --color-subtle: var(--side);
   --color-ink: var(--ink);
   --color-heading: var(--heading);
   --color-muted: var(--muted);

@@ -24,8 +24,11 @@
     <main class="shell mx-auto max-w-[83rem]">
       <header class="page-header flex justify-between gap-4">
         <div class="min-w-0">
-          <h1>Housing intake</h1>
-          <p class="page-context text-muted"><span id="metro">San Francisco, CA</span><span>Prepare a brief for attorney review</span></p>
+          <h1 id="workspace-title">New housing intake</h1>
+          <div class="page-context text-muted">
+            <span id="metro">San Francisco, CA</span>
+            <span id="brief-hearing" class="tag hearing" hidden></span>
+          </div>
         </div>
         <div class="page-actions flex flex-wrap items-center gap-2">
           <button class="button secondary rounded-lg" id="recent-cases" type="button" aria-haspopup="dialog">Recent cases</button>
@@ -38,11 +41,13 @@
         <a href="#chat-title">Conversation</a>
       </nav>
 
-      <div class="workspace isolate grid rounded-xl border border-divider bg-surface">
-        <section class="panel intake-panel min-w-0 bg-subtle" aria-labelledby="intake-title">
-          <header class="section-heading flex items-center justify-between">
+      <div class="workspace isolate grid">
+        <section class="panel intake-panel min-w-0" aria-labelledby="intake-title">
+          <header class="section-heading intake-heading flex items-center justify-between">
             <h2 id="intake-title">Tenant intake</h2>
+            <button class="button secondary intake-toggle" id="toggle-intake" type="button" aria-controls="intake-form" aria-expanded="true" hidden>View intake</button>
           </header>
+          <p class="intake-excerpt" id="intake-excerpt" hidden></p>
           <form id="intake-form">
             <div class="field-grid grid gap-3">
               <label>Street block
@@ -57,26 +62,20 @@
             </label>
             <p class="field-note" id="intake-note">Use fictional case details for this demo.</p>
             <p class="error" id="intake-error" role="alert" hidden></p>
-            <div class="form-actions flex flex-wrap items-center">
-              <button class="button primary" id="review-intake" type="submit">Review case</button>
-              <details class="example-picker">
-                <summary>Try an example</summary>
-                <div class="example-menu" id="examples"></div>
-              </details>
-            </div>
           </form>
+          <div class="form-actions flex flex-wrap items-center" id="intake-actions">
+            <button class="button primary" id="review-intake" type="submit" form="intake-form">Review case</button>
+            <details class="example-picker">
+              <summary>Try an example</summary>
+              <div class="example-menu" id="examples"></div>
+            </details>
+          </div>
         </section>
 
-        <section class="panel brief-panel min-w-0" aria-labelledby="brief-title">
+        <section class="panel brief-panel min-w-0 bg-surface" aria-labelledby="brief-title">
           <header class="brief-heading flex justify-between">
-            <div class="brief-heading-main">
-              <h2 id="brief-title">Tenant Stabilization Brief</h2>
-              <p id="brief-location">Ready for an intake</p>
-            </div>
-            <div class="brief-meta flex shrink-0 flex-wrap">
-              <span id="brief-status" class="tag neutral">Sample draft</span>
-              <span id="brief-hearing" class="tag hearing" hidden></span>
-            </div>
+            <h2 id="brief-title" tabindex="-1">Tenant Stabilization Brief</h2>
+            <span id="brief-status" class="tag neutral">Sample draft</span>
           </header>
           <div id="brief-overview"></div>
           <nav class="tab-bar" id="brief-sections" aria-label="Brief sections">
@@ -92,7 +91,7 @@
           <div class="brief-content" id="brief-content" aria-live="polite"></div>
         </section>
 
-        <section class="panel chat-panel min-w-0 bg-subtle" aria-labelledby="chat-title">
+        <section class="panel chat-panel min-w-0" aria-labelledby="chat-title">
           <header class="section-heading">
             <h2 id="chat-title">Case conversation</h2>
           </header>

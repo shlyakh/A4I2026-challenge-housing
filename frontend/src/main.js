@@ -30,6 +30,8 @@ const description = /** @type {HTMLTextAreaElement} */ (byId("description"));
 const chatForm = /** @type {HTMLFormElement} */ (byId("chat-form"));
 const question = /** @type {HTMLInputElement} */ (byId("question"));
 const reviewButton = /** @type {HTMLButtonElement} */ (byId("review-intake"));
+const intakeToggle = /** @type {HTMLButtonElement} */ (byId("toggle-intake"));
+const intakeExcerpt = byId("intake-excerpt");
 const sendButton = /** @type {HTMLButtonElement} */ (byId("send-question"));
 const newButton = /** @type {HTMLButtonElement} */ (byId("new-intake"));
 const historyButton = /** @type {HTMLButtonElement} */ (byId("recent-cases"));
@@ -50,6 +52,7 @@ let reviewedIntake = null;
 /** @type {CaseMessage[]} */
 let transcript = [];
 let historyView = 0;
+let intakeExpanded = true;
 /** @type {BriefSection} */
 let activeSection = "evidence";
 /** @type {"review" | "follow-up" | null} */
@@ -159,6 +162,15 @@ function updateControls() {
   historyButton.disabled = pending !== null;
   reviewButton.disabled = pending !== null;
   reviewButton.textContent = pending === "review" ? "Reviewing…" : "Review case";
+  intakeForm.hidden = !intakeExpanded;
+  reviewButton.hidden = !intakeExpanded;
+  byId("intake-actions").hidden = !intakeExpanded && isLive;
+  intakeToggle.hidden = !turn;
+  intakeToggle.disabled = pending !== null;
+  intakeToggle.setAttribute("aria-expanded", String(intakeExpanded));
+  intakeToggle.textContent = intakeExpanded ? "Hide intake" : "View intake";
+  intakeExcerpt.hidden = intakeExpanded || !reviewedIntake;
+  intakeExcerpt.textContent = reviewedIntake?.description ?? "";
   for (const input of [block, hearingDate, description]) input.disabled = pending !== null;
   for (const button of document.querySelectorAll("#examples button")) {
     /** @type {HTMLButtonElement} */ (button).disabled = pending !== null;
@@ -188,7 +200,7 @@ function renderEvidence(brief) {
   const section = node("section", "brief-section");
   section.append(node("h3", "", "Open residential complaints"));
   if (brief.complaints.length) {
-    const evidence = node("div", "evidence-grid grid gap-3");
+    const evidence = node("div", "evidence-grid grid");
     for (const complaint of brief.complaints) {
       const card = node("article", "evidence-card min-w-0");
       card.id = citationKey("complaint", complaint.id);
@@ -338,9 +350,9 @@ function renderBrief() {
   hearingTag.hidden = !hearing;
   hearingTag.textContent = hearing ? "Hearing " + hearing : "";
   byId("metro").textContent = brief?.metro ?? (isLive ? "Intake workspace" : "San Francisco, CA");
+  byId("workspace-title").textContent = brief?.block ?? "New housing intake";
   if (!brief) {
     citationStatus.hidden = true;
-    byId("brief-location").textContent = "Ready for an intake";
     const empty = node("div", "brief-empty");
     empty.append(
       node("div", "empty-icon", "▤"),
@@ -350,7 +362,6 @@ function renderBrief() {
     briefContent.replaceChildren(empty);
     return;
   }
-  byId("brief-location").textContent = brief.block;
   byId("evidence-count").textContent = String(brief.complaints.length);
   byId("relief-count").textContent = String(brief.relief.length);
   const summary = node("div", "brief-summary grid");
@@ -388,6 +399,7 @@ function clearCase() {
   turn = null;
   reviewedIntake = null;
   transcript = [];
+  intakeExpanded = true;
   activeSection = "evidence";
   overview.replaceChildren();
   messages.replaceChildren(node("p", "chat-empty", "Review a case to start the conversation."));
@@ -398,7 +410,7 @@ function clearCase() {
   renderBrief();
 }
 
-async function reviewCase() {
+async function reviewCase(focusBrief = false) {
   if (pending || !intakeForm.reportValidity()) return;
   const intake = { block: block.value.trim(), hearingDate: hearingDate.value, description: description.value.trim() };
   if (!intake.block || !intake.description) {
@@ -412,6 +424,7 @@ async function reviewCase() {
   try {
     turn = await agent.review(intake);
     reviewedIntake = intake;
+    intakeExpanded = false;
     messages.replaceChildren();
     recordMessage({ role: "assistant", turn });
     saveActiveCase();
@@ -421,6 +434,7 @@ async function reviewCase() {
     pending = null;
     updateControls();
     renderBrief();
+    if (turn && focusBrief) byId("brief-title").focus();
   }
 }
 
@@ -461,6 +475,7 @@ function restoreCase(snapshot) {
   reviewedIntake = snapshot.intake;
   fillIntake(snapshot.intake);
   turn = snapshot.turn;
+  intakeExpanded = false;
   transcript = [...snapshot.messages];
   messages.replaceChildren();
   for (const entry of transcript) showMessage(entry);
@@ -543,11 +558,16 @@ async function openHistory() {
 
 intakeForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  void reviewCase();
+  void reviewCase(true);
 });
 intakeForm.addEventListener("input", () => {
   if (turn) clearCase();
   else setError("intake-error", "");
+});
+intakeToggle.addEventListener("click", () => {
+  intakeExpanded = !intakeExpanded;
+  updateControls();
+  if (intakeExpanded) block.focus();
 });
 chatForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -575,7 +595,7 @@ for (const example of examples) {
   button.addEventListener("click", () => {
     button.closest("details")?.removeAttribute("open");
     fillIntake(example.intake);
-    void reviewCase();
+    void reviewCase(true);
   });
   byId("examples").append(button);
 }

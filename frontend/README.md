@@ -8,7 +8,7 @@ python3 -m http.server 4173 --bind 127.0.0.1 --directory frontend
 
 Open [the local preview](http://127.0.0.1:4173). The first example shows open residential complaints and why three similar records were excluded. **Try an example** also offers a case with no open match. Use fictional intake details.
 
-**New intake** opens a blank case. **Recent cases** reopens a reviewed intake with its conversation and brief. The sample workspace keeps its recent cases in the current browser tab, including across a reload.
+After review, use **View intake** to see the original fields. **New intake** opens a blank case, and **Recent cases** reopens the earlier intake with its conversation and brief. The sample workspace keeps recent cases in the current browser tab, including across a reload.
 
 The source preview loads the shared stylesheet directly. The packaged frontend compiles Tailwind CSS v4 utilities with the same stylesheet and theme colors.
 

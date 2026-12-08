@@ -1,5 +1,5 @@
 # Production Cloud Run container for the Firestore Session State & ADK Gateway Backend.
-# Build from the REPOSITORY ROOT so any teammate agent under agent/ is also included:
+# Build from the REPOSITORY ROOT so both backend/ and teammate agents under agent/ are included:
 #   docker build -f firestore/Dockerfile -t housing-state-backend .
 # Or deploy directly via:
 #   bash scripts/deploy_backend.sh <GCP_PROJECT_ID> <REGION>
@@ -9,19 +9,20 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8080 \
-    PYTHONPATH=/app/agent
+    PYTHONPATH=/app/backend:/app/agent
 
 WORKDIR /app
 
 # Install backend dependencies first for optimal Docker layer caching
-COPY agent/session_state/requirements.txt ./requirements.session_state.txt
+COPY backend/session_state/requirements.txt ./requirements.session_state.txt
 RUN pip install --no-cache-dir --upgrade pip \
  && pip install --no-cache-dir -r requirements.session_state.txt
 
-# Copy agent/ (includes session_state/ and any teammate agent packages when merged)
+# Copy backend/ (session_state package) and agent/ (any teammate ADK agents when merged)
+COPY backend ./backend
 COPY agent ./agent
 
-# If a teammate adds agent/requirements.txt later, install those dependencies too
+# If a teammate adds agent/requirements.txt, install those dependencies too
 RUN if [ -f /app/agent/requirements.txt ]; then \
       pip install --no-cache-dir -r /app/agent/requirements.txt; \
     fi

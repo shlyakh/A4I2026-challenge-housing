@@ -12,7 +12,7 @@ Exposes:
 Run locally:
     SESSION_STATE_BACKEND=memory ADK_SESSION_BACKEND=memory \
     SESSION_STATE_ALLOW_DEV_HEADERS=true \
-    PYTHONPATH=agent uvicorn session_state.server:app --reload --port 8080
+    PYTHONPATH=backend:agent uvicorn session_state.server:app --reload --port 8080
 """
 
 from __future__ import annotations

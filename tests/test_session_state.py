@@ -1,4 +1,4 @@
-"""Concurrency, coordination, and security test suite for agent/session_state."""
+"""Concurrency, coordination, and security test suite for backend/session_state."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pytest
 
 # Allow importing `session_state` directly from repo `agent/` directory
 REPO_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO_ROOT / "agent"))
+sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 from session_state import (  # noqa: E402
     ActorContext,

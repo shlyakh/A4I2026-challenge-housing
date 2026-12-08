@@ -28,7 +28,7 @@ from google.cloud import firestore
 from google.genai import types as genai_types
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO_ROOT / "agent"))
+sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 from session_state import (
     ActorContext,

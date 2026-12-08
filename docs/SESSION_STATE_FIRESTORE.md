@@ -10,11 +10,11 @@ Everything—Firestore schema, atomic transactions, TTLs, security rules, crypto
 
 - **Tier 1 (Private Per-User ADK Sessions):** `FirestoreSessionService` (`adk_apps/{app}/users/{uid}/sessions/{sid}`) — persists private chat transcripts and `user:`/`app:` state with 30-day Firestore TTL (`expires_at`), never persisting `temp:*` keys.
 - **Tier 2 (Shared Transactional Case State):** `FirestoreCaseStateStore` (`clinics/{clinic_id}/cases/{case_id}/...`) — atomic `@firestore.async_transactional` OCC (`version`), 15-min TTL task leases, append-only `notes`/`events`, versioned `briefs`, per-session `cursors`, and 24-hour TTL `idempotency` keys.
-- **Main Backend (`agent/session_state/server.py`):** Cloud Run FastAPI service serving:
+- **Main Backend (`backend/session_state/server.py`):** Cloud Run FastAPI service serving:
   - Full collaborative intake REST API (`/api/v1/cases/**`, `/api/v1/tasks`) for the Frontend Lane
   - Private session endpoints (`/api/v1/sessions`)
   - Pluggable ADK chat gateway (`POST /api/v1/chat`) that injects verified `temp:actor` and `temp:state_store` on every turn
-- **Zero-Trust Security:** Cryptographic Cloud IAP / Firebase / OIDC JWT verification (`agent/session_state/auth.py`), server-only `staff_directory/{uid}` role resolution, RBAC matrix, deterministic PII redaction, `audit_*` quarantine, and XML-escaped `<shared_case_state untrusted_user_notes="true">` digest injection.
+- **Zero-Trust Security:** Cryptographic Cloud IAP / Firebase / OIDC JWT verification (`backend/session_state/auth.py`), server-only `staff_directory/{uid}` role resolution, RBAC matrix, deterministic PII redaction, `audit_*` quarantine, and XML-escaped `<shared_case_state untrusted_user_notes="true">` digest injection.
 
 ---
 
@@ -33,9 +33,9 @@ cd firestore && firebase deploy --only firestore:rules,firestore:indexes --proje
 ```bash
 bash scripts/deploy_backend.sh <GCP_PROJECT_ID> us-central1 housing-state-backend
 ```
-Verify live health:
+Verify live readiness:
 ```bash
-curl -s <SERVICE_URL>/healthz
+curl -s <SERVICE_URL>/readyz
 ```
 
 ### Option C: Declarative Terraform IaC (`infra/terraform/`)
@@ -55,7 +55,7 @@ See [`infra/terraform/README.md`](../infra/terraform/README.md) for details.
 SESSION_STATE_BACKEND=memory \
 ADK_SESSION_BACKEND=memory \
 SESSION_STATE_ALLOW_DEV_HEADERS=true \
-PYTHONPATH=agent \
+PYTHONPATH=backend:agent \
 .venv/bin/uvicorn session_state.server:app --reload --port 8080
 ```
 Open interactive Swagger docs at `http://localhost:8080/docs`.
@@ -64,7 +64,10 @@ Open interactive Swagger docs at `http://localhost:8080/docs`.
 
 ## 3. Agent Lane Wire-In (The Only Remaining Step!)
 
-### Step 1: Add 3 lines to `housing_navigator/agent.py` (or `relief_agent/agent.py`)
+### Step 1: Install `backend/` (or set `PYTHONPATH=backend:agent`) and add 3 lines to `housing_navigator/agent.py` (or `relief_agent/agent.py`)
+```bash
+pip install -e backend/   # makes `import session_state` available without touching agent/
+```
 ```python
 from session_state import (
     COORDINATION_SYSTEM_INSTRUCTION,

@@ -78,4 +78,4 @@ gcloud run services proxy a4i-housing-frontend --region us-central1 --port 8081
 
 Choose **Try an example**, submit the fictional NYC intake, and verify that the reply includes BigQuery evidence. Ask a follow-up in the same case. The pipeline’s smoke test verifies routing and session creation. The rehearsal exercises Gemini and BigQuery.
 
-ADK case conversations live in memory on the agent instance. An agent restart clears those sessions. Provisioning optional Firestore does not connect it to ADK.
+Set `enable_firestore = true` to store ADK case conversations in Firestore. The agent uses the shared Firestore session adapter, and the frontend's protected browser cookie scopes case history. Firestore retains sessions and their events for up to 30 days before TTL cleanup. Shared clinic tasks use the separate collaboration backend.

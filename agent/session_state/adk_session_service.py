@@ -263,6 +263,8 @@ class FirestoreSessionService(BaseSessionService):
         await sess_ref.delete()
 
     async def append_event(self, session: Session, event: Event) -> Event:
+        from google.cloud import firestore
+
         if getattr(event, "partial", False):
             return event
 
@@ -277,28 +279,42 @@ class FirestoreSessionService(BaseSessionService):
         )
         app_delta, user_delta, session_delta = _split_state_by_scope(state_delta)
 
-        if app_delta:
-            await self._app_state_ref(session.app_name).set(app_delta, merge=True)
-        if user_delta:
-            await self._user_state_ref(session.app_name, session.user_id).set(
-                user_delta, merge=True
-            )
-
         sess_ref = self._session_ref(session.app_name, session.user_id, session.id)
-        seq = len(session.events)
+        event_ref = sess_ref.collection("events").document(event.id)
         payload = event.model_dump(mode="json")
 
-        await sess_ref.collection("events").document(f"{seq:012d}").set(
-            {"seq": seq, "payload": payload, "created_at": now}
-        )
-        update_doc: dict[str, Any] = {
-            "last_update_time": now,
-            "event_count": seq,
-        }
-        if session_delta:
+        @firestore.async_transactional
+        async def persist(transaction):
+            stored = await sess_ref.get(transaction=transaction)
+            if not stored.exists:
+                raise ValueError("Cannot append to a missing session.")
+            saved_event = await event_ref.get(transaction=transaction)
+            if saved_event.exists:
+                return
+
+            session_data = stored.to_dict()
+            seq = session_data.get("event_count", 0) + 1
+            transaction.set(
+                event_ref,
+                {
+                    "seq": seq,
+                    "payload": payload,
+                    "created_at": now,
+                    "expires_at": session_data.get("expires_at"),
+                },
+            )
+            if app_delta:
+                transaction.set(self._app_state_ref(session.app_name), app_delta, merge=True)
+            if user_delta:
+                transaction.set(
+                    self._user_state_ref(session.app_name, session.user_id), user_delta, merge=True
+                )
+            update_doc: dict[str, Any] = {"last_update_time": now, "event_count": seq}
             for k, v in session_delta.items():
                 update_doc[f"state.{k}"] = v
-        await sess_ref.update(update_doc)
+            transaction.update(sess_ref, update_doc)
+
+        await persist(self._db.transaction())
         return event
 
 

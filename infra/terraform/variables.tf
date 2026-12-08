@@ -174,6 +174,12 @@ variable "firestore_location" {
   default     = "nam5"
 }
 
+variable "firestore_concurrency_mode" {
+  description = "Transaction concurrency mode. Match the existing mode when importing a database."
+  type        = string
+  default     = "OPTIMISTIC"
+}
+
 variable "enable_github_triggers" {
   description = "Provision path-filtered Cloud Build triggers connected to GitHub (requires linking the GitHub repo in Cloud Build first)."
   type        = bool

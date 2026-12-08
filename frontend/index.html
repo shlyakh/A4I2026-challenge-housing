@@ -9,11 +9,11 @@
     <link rel="stylesheet" href="./src/styles.css">
     <script type="module" src="./src/main.js"></script>
   </head>
-  <body>
-    <header class="topbar">
-      <div class="topbar-inner">
-        <div class="brand"><span class="brand-mark" aria-hidden="true"></span> Housing Navigator</div>
-        <div class="topbar-actions">
+  <body class="bg-canvas text-ink">
+    <header class="topbar border-b border-divider bg-surface text-heading">
+      <div class="topbar-inner mx-auto flex max-w-[83rem] items-center justify-between gap-4">
+        <div class="brand flex items-center gap-3"><span class="brand-mark" aria-hidden="true"></span> Housing Navigator</div>
+        <div class="topbar-actions flex items-center">
           <div class="workspace-label"><span class="status-dot"></span> <span id="workspace-mode">Demo workspace</span></div>
           <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Dark mode" aria-pressed="false">
             <span class="theme-icon" aria-hidden="true"></span><span>Dark mode</span>
@@ -21,15 +21,15 @@
         </div>
       </div>
     </header>
-    <main class="shell">
-      <header class="page-header">
-        <div>
+    <main class="shell mx-auto max-w-[83rem]">
+      <header class="page-header flex justify-between gap-4">
+        <div class="min-w-0">
           <h1>Housing intake</h1>
-          <p class="page-context"><span id="metro">San Francisco, CA</span><span>Prepare a brief for attorney review</span></p>
+          <p class="page-context text-muted"><span id="metro">San Francisco, CA</span><span>Prepare a brief for attorney review</span></p>
         </div>
-        <div class="page-actions">
-          <button class="button secondary" id="recent-cases" type="button" aria-haspopup="dialog">Recent cases</button>
-          <button class="button primary new-intake" id="new-intake" type="button"><span aria-hidden="true">+</span> New intake</button>
+        <div class="page-actions flex flex-wrap items-center gap-2">
+          <button class="button secondary rounded-lg" id="recent-cases" type="button" aria-haspopup="dialog">Recent cases</button>
+          <button class="button primary new-intake rounded-lg" id="new-intake" type="button"><span aria-hidden="true">+</span> New intake</button>
         </div>
       </header>
       <nav class="workspace-nav" aria-label="Jump to case section">
@@ -38,13 +38,13 @@
         <a href="#chat-title">Conversation</a>
       </nav>
 
-      <div class="workspace">
-        <section class="panel intake-panel" aria-labelledby="intake-title">
-          <header class="section-heading">
+      <div class="workspace isolate grid rounded-xl border border-divider bg-surface">
+        <section class="panel intake-panel min-w-0 bg-subtle" aria-labelledby="intake-title">
+          <header class="section-heading flex items-center justify-between">
             <h2 id="intake-title">Tenant intake</h2>
           </header>
           <form id="intake-form">
-            <div class="field-grid">
+            <div class="field-grid grid gap-3">
               <label>Street block
                 <input name="block" id="block" required maxlength="120" aria-describedby="intake-note" placeholder="400 block of Example Street">
               </label>
@@ -57,7 +57,7 @@
             </label>
             <p class="field-note" id="intake-note">Use fictional case details for this demo.</p>
             <p class="error" id="intake-error" role="alert" hidden></p>
-            <div class="form-actions">
+            <div class="form-actions flex flex-wrap items-center">
               <button class="button primary" id="review-intake" type="submit">Review case</button>
               <details class="example-picker">
                 <summary>Try an example</summary>
@@ -67,13 +67,13 @@
           </form>
         </section>
 
-        <section class="panel brief-panel" aria-labelledby="brief-title">
-          <header class="brief-heading">
+        <section class="panel brief-panel min-w-0" aria-labelledby="brief-title">
+          <header class="brief-heading flex justify-between">
             <div class="brief-heading-main">
               <h2 id="brief-title">Tenant Stabilization Brief</h2>
               <p id="brief-location">Ready for an intake</p>
             </div>
-            <div class="brief-meta">
+            <div class="brief-meta flex shrink-0 flex-wrap">
               <span id="brief-status" class="tag neutral">Sample draft</span>
               <span id="brief-hearing" class="tag hearing" hidden></span>
             </div>
@@ -92,7 +92,7 @@
           <div class="brief-content" id="brief-content" aria-live="polite"></div>
         </section>
 
-        <section class="panel chat-panel" aria-labelledby="chat-title">
+        <section class="panel chat-panel min-w-0 bg-subtle" aria-labelledby="chat-title">
           <header class="section-heading">
             <h2 id="chat-title">Case conversation</h2>
           </header>
@@ -100,8 +100,8 @@
           <form id="chat-form">
             <div class="suggestions" id="suggestions"></div>
             <p class="error" id="chat-error" role="alert" hidden></p>
-            <div class="composer">
-              <input id="question" aria-label="Follow-up question" maxlength="500" placeholder="Ask about this case…" required>
+            <div class="composer flex gap-2">
+              <input class="min-w-0 flex-1" id="question" aria-label="Follow-up question" maxlength="500" placeholder="Ask about this case…" required>
               <button class="button primary send-button" id="send-question" type="submit">Send</button>
             </div>
           </form>

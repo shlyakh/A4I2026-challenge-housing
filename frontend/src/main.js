@@ -188,20 +188,27 @@ function renderEvidence(brief) {
   const section = node("section", "brief-section");
   section.append(node("h3", "", "Open residential complaints"));
   if (brief.complaints.length) {
+    const evidence = node("div", "evidence-grid grid gap-3");
     for (const complaint of brief.complaints) {
-      const card = node("article", "evidence-card");
+      const card = node("article", "evidence-card min-w-0");
       card.id = citationKey("complaint", complaint.id);
       const cardTitle = node("div", "card-heading");
       cardTitle.append(node("h4", "", complaint.title), node("span", "tag positive", "Open"));
+      const reference = node("p", "record-meta");
+      reference.append(
+        node("span", "record-reference", complaint.id),
+        " · " + [complaint.block, complaint.inspectionStatus].filter(Boolean).join(" · "),
+      );
       card.append(
         cardTitle,
-        node("p", "record-meta", [complaint.id, complaint.block, complaint.inspectionStatus].filter(Boolean).join(" · ")),
+        reference,
         node("p", "record-detail", complaint.detail),
       );
       const source = sourceLink("View source", complaint.sourceUrl);
       if (source) card.append(source);
-      section.append(card);
+      evidence.append(card);
     }
+    section.append(evidence);
   } else {
     const empty = node("div", "empty-evidence");
     empty.append(node("strong", "", isLive ? "No open 311 match found" : "No open match in this demo"), node("p", "", "The tenant’s report still needs review. Use the next steps to gather additional evidence."));
@@ -346,7 +353,7 @@ function renderBrief() {
   byId("brief-location").textContent = brief.block;
   byId("evidence-count").textContent = String(brief.complaints.length);
   byId("relief-count").textContent = String(brief.relief.length);
-  const summary = node("div", "brief-summary");
+  const summary = node("div", "brief-summary grid");
   const narrative = node("div", "case-summary");
   narrative.append(node("h3", "", "Case summary"), node("p", "", brief.summary));
   summary.append(narrative);

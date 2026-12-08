@@ -10,7 +10,20 @@ Open [the local preview](http://127.0.0.1:4173). The first example shows open re
 
 **New intake** opens a blank case. **Recent cases** reopens a reviewed intake with its conversation and brief. The sample workspace keeps its recent cases in the current browser tab, including across a reload.
 
-The preview runs with browser-native modules and CSS. For the integrated app, use React, TypeScript, and Vite to build the UI and serve its static build alongside the ADK API.
+The source preview loads the shared stylesheet directly. The packaged frontend compiles Tailwind CSS v4 utilities with the same stylesheet and theme colors.
+
+### Tailwind build
+
+Run from the repository root with Node.js and npm.
+
+~~~bash
+cd frontend
+npm install
+npm run build
+python3 -m http.server 4174 --bind 127.0.0.1 --directory dist
+~~~
+
+Open [the built frontend](http://127.0.0.1:4174). The build writes `frontend/dist` for serving alongside the ADK API. Rebuild after changing frontend files.
 
 ### Agent integration
 

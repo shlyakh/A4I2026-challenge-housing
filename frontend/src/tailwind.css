@@ -1,0 +1,18 @@
+@layer theme, app, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "./styles.css" layer(app);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+
+@source "../index.html";
+@source "./main.js";
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--paper);
+  --color-subtle: var(--side);
+  --color-ink: var(--ink);
+  --color-heading: var(--heading);
+  --color-muted: var(--muted);
+  --color-divider: var(--line);
+}

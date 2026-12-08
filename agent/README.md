@@ -55,10 +55,14 @@ agent/
 4. **Launch ADK Web UI:**
 
    ```bash
-   adk web
+   # In Cloud Shell (matches Web Preview on port 8080):
+   adk web --port 8080 --allow_origins "regex:https://.*\.cloudshell\.dev"
+
+   # Or locally on your laptop:
+   adk web --port 8080
    ```
 
-   Open `http://localhost:8000` (or the printed URL), select **`housing_navigator`**, and test with:
+   Open **Web Preview → Preview on port 8080** (or `http://localhost:8080`), select **`housing_navigator`**, and test with:
    > *"A mother of two has a Monday 9am nonpayment hearing. Radiators have been ice cold for two weeks and ceiling water is dripping near the kitchen breaker box. Check open residential complaints, explain any excluded decoys, match relief funds and statutes, and draft a Tenant Stabilization Brief."*
 
 ## Deploy to Google Cloud Run

@@ -1,0 +1,300 @@
+import { agent, examples } from "./agent.js";
+
+/** @typedef {import("./agent.js").AgentTurn} AgentTurn */
+/** @typedef {import("./agent.js").Brief} Brief */
+/** @typedef {"evidence" | "relief" | "memo"} BriefSection */
+
+/** @param {string} id */
+function byId(id) {
+  const element = document.getElementById(id);
+  if (!element) throw new Error("Missing interface element: " + id);
+  return element;
+}
+
+const intakeForm = /** @type {HTMLFormElement} */ (byId("intake-form"));
+const block = /** @type {HTMLInputElement} */ (byId("block"));
+const hearingDate = /** @type {HTMLInputElement} */ (byId("hearing-date"));
+const description = /** @type {HTMLTextAreaElement} */ (byId("description"));
+const chatForm = /** @type {HTMLFormElement} */ (byId("chat-form"));
+const question = /** @type {HTMLInputElement} */ (byId("question"));
+const reviewButton = /** @type {HTMLButtonElement} */ (byId("review-intake"));
+const sendButton = /** @type {HTMLButtonElement} */ (byId("send-question"));
+const newButton = /** @type {HTMLButtonElement} */ (byId("new-intake"));
+const messages = byId("messages");
+const suggestions = byId("suggestions");
+const tabs = byId("brief-sections");
+const overview = byId("brief-overview");
+const briefContent = byId("brief-content");
+
+/** @type {AgentTurn | null} */
+let turn = null;
+/** @type {BriefSection} */
+let activeSection = "evidence";
+/** @type {"review" | "follow-up" | null} */
+let pending = null;
+
+/**
+ * @template {keyof HTMLElementTagNameMap} Tag
+ * @param {Tag} tag
+ * @param {string} [className]
+ * @param {string} [content]
+ * @returns {HTMLElementTagNameMap[Tag]}
+ */
+function node(tag, className, content) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (content) element.textContent = content;
+  return element;
+}
+
+/** @param {string} date */
+function dateLabel(date) {
+  return date
+    ? new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric" }).format(new Date(date + "T00:00:00"))
+    : "";
+}
+
+/** @param {string} text @param {"assistant" | "user"} role */
+function addMessage(text, role) {
+  const message = node("div", "message " + role);
+  message.append(node("strong", "message-label", role === "user" ? "You" : "Housing Navigator"), node("p", "", text));
+  messages.append(message);
+  messages.scrollTop = messages.scrollHeight;
+}
+
+/** @param {string} id @param {string} text */
+function setError(id, text) {
+  const error = byId(id);
+  error.textContent = text;
+  error.hidden = !text;
+}
+
+function updateControls() {
+  newButton.disabled = pending !== null;
+  reviewButton.disabled = pending !== null;
+  reviewButton.textContent = pending === "review" ? "Reviewing…" : "Review case →";
+  for (const input of [block, hearingDate, description]) input.disabled = pending !== null;
+  for (const button of document.querySelectorAll("#examples button")) {
+    /** @type {HTMLButtonElement} */ (button).disabled = pending !== null;
+  }
+  question.disabled = !turn || pending !== null;
+  question.placeholder = turn ? "Ask about this case…" : "Review a case to ask a question";
+  sendButton.disabled = question.disabled;
+  sendButton.textContent = pending === "follow-up" ? "Sending…" : "Send";
+
+  const prompts = turn?.brief.excluded.length
+    ? ["Why were records excluded?", "What proof is missing?"]
+    : ["What evidence should I collect?", "Which relief options might fit?"];
+  suggestions.replaceChildren();
+  if (turn) {
+    for (const prompt of prompts) {
+      const button = node("button", "suggestion", prompt);
+      button.type = "button";
+      button.disabled = pending !== null;
+      button.addEventListener("click", () => void sendQuestion(prompt));
+      suggestions.append(button);
+    }
+  }
+}
+
+/** @param {Brief} brief */
+function renderEvidence(brief) {
+  const section = node("section", "brief-section");
+  const title = node("div", "content-heading");
+  title.append(
+    node("h3", "", "Open residential complaints"),
+    node("span", "count", String(brief.complaints.length)),
+  );
+  section.append(title);
+  if (brief.complaints.length) {
+    for (const complaint of brief.complaints) {
+      const card = node("article", "evidence-card");
+      const cardTitle = node("div", "card-heading");
+      cardTitle.append(node("h4", "", complaint.title), node("span", "tag positive", "Open"));
+      card.append(
+        cardTitle,
+        node("p", "record-meta", complaint.id + " · " + complaint.block),
+        node("p", "record-detail", complaint.detail),
+      );
+      section.append(card);
+    }
+  } else {
+    const empty = node("div", "empty-evidence");
+    empty.append(node("strong", "", "No open match in this demo"), node("p", "", "The tenant’s report still needs review. See the memo for what to collect next."));
+    section.append(empty);
+  }
+  if (brief.excluded.length) {
+    const excluded = node("details", "excluded");
+    const records = node("ul", "excluded-list");
+    for (const record of brief.excluded) {
+      records.append(node("li", "", record.id + " · " + record.reason));
+    }
+    excluded.append(node("summary", "", "Why " + brief.excluded.length + " records were excluded"), records);
+    section.append(excluded);
+  }
+  return section;
+}
+
+/** @param {Brief} brief */
+function renderRelief(brief) {
+  const section = node("section", "brief-section");
+  section.append(node("h3", "", "Potential relief"));
+  for (const program of brief.relief) {
+    const card = node("article", "evidence-card");
+    const cardTitle = node("div", "card-heading");
+    cardTitle.append(node("h4", "", program.title), node("span", "tag " + (program.status === "Possible fit" ? "positive" : "warning"), program.status));
+    card.append(cardTitle, node("p", "record-detail", program.condition));
+    section.append(card);
+  }
+  section.append(node("h3", "section-subtitle", "Housing rule"), node("p", "record-detail", brief.housingRule));
+  return section;
+}
+
+/** @param {Brief} brief */
+function renderMemo(brief) {
+  const section = node("section", "brief-section");
+  const nextSteps = node("ol", "next-steps");
+  for (const step of brief.nextSteps) nextSteps.append(node("li", "", step));
+  section.append(
+    node("h3", "", "Draft for attorney review"),
+    node("p", "draft-memo", brief.memo),
+    node("h3", "section-subtitle", "What to collect next"),
+    nextSteps,
+  );
+  return section;
+}
+
+const sectionRenderers = { evidence: renderEvidence, relief: renderRelief, memo: renderMemo };
+
+function renderBrief() {
+  const brief = turn?.brief;
+  tabs.hidden = !brief;
+  overview.hidden = !brief;
+  const status = byId("brief-status");
+  status.hidden = !brief;
+  if (!brief) {
+    byId("brief-location").textContent = "Ready for an intake";
+    const empty = node("div", "brief-empty");
+    empty.append(
+      node("div", "empty-icon", "▤"),
+      node("h3", "", pending === "review" ? "Preparing the brief…" : "Start with a tenant intake"),
+      node("p", "", "The brief will show 311 evidence, possible relief, and what to collect next."),
+    );
+    briefContent.replaceChildren(empty);
+    return;
+  }
+  const hearing = dateLabel(brief.hearingDate);
+  byId("brief-location").textContent = brief.block + (hearing ? " · Hearing " + hearing : "");
+  const summary = node("div", "brief-summary");
+  summary.append(node("h3", "", "Case summary"), node("p", "", brief.summary));
+  overview.replaceChildren(summary);
+  for (const tab of tabs.querySelectorAll("button")) {
+    tab.setAttribute("aria-pressed", String(tab.dataset.section === activeSection));
+  }
+  briefContent.replaceChildren(sectionRenderers[activeSection](brief));
+}
+
+function clearCase() {
+  if (turn) agent.reset(turn.sessionId);
+  turn = null;
+  activeSection = "evidence";
+  messages.replaceChildren(node("p", "chat-empty", "Review a case to start the conversation."));
+  question.value = "";
+  setError("intake-error", "");
+  setError("chat-error", "");
+  updateControls();
+  renderBrief();
+}
+
+async function reviewCase() {
+  if (pending || !intakeForm.reportValidity()) return;
+  const intake = { block: block.value.trim(), hearingDate: hearingDate.value, description: description.value.trim() };
+  if (!intake.block || !intake.description) {
+    setError("intake-error", "Enter a street block and describe what happened.");
+    return;
+  }
+  clearCase();
+  pending = "review";
+  updateControls();
+  renderBrief();
+  try {
+    turn = await agent.review(intake);
+    messages.replaceChildren();
+    addMessage(turn.reply, "assistant");
+  } catch (error) {
+    setError("intake-error", error instanceof Error ? error.message : "Couldn’t review the intake. Try again.");
+  } finally {
+    pending = null;
+    updateControls();
+    renderBrief();
+  }
+}
+
+/** @param {string} text */
+async function sendQuestion(text) {
+  const prompt = text.trim();
+  if (!turn || !prompt || pending) return;
+  pending = "follow-up";
+  setError("chat-error", "");
+  updateControls();
+  try {
+    turn = await agent.followUp(turn.sessionId, prompt);
+    addMessage(prompt, "user");
+    addMessage(turn.reply, "assistant");
+    question.value = "";
+    renderBrief();
+  } catch (error) {
+    setError("chat-error", error instanceof Error ? error.message : "Couldn’t send the question. Try again.");
+  } finally {
+    pending = null;
+    updateControls();
+    question.focus();
+  }
+}
+
+/** @param {import("./agent.js").Intake} intake */
+function fillIntake(intake) {
+  block.value = intake.block;
+  hearingDate.value = intake.hearingDate;
+  description.value = intake.description;
+}
+
+intakeForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void reviewCase();
+});
+intakeForm.addEventListener("input", () => {
+  if (turn) clearCase();
+  else setError("intake-error", "");
+});
+chatForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void sendQuestion(question.value);
+});
+newButton.addEventListener("click", () => {
+  intakeForm.reset();
+  clearCase();
+  block.focus();
+});
+for (const tab of tabs.querySelectorAll("button")) {
+  tab.addEventListener("click", () => {
+    const section = tab.dataset.section;
+    if (section === "evidence" || section === "relief" || section === "memo") {
+      activeSection = section;
+      renderBrief();
+    }
+  });
+}
+for (const example of examples) {
+  const button = node("button", "example-option", example.label);
+  button.type = "button";
+  button.addEventListener("click", () => {
+    button.closest("details")?.removeAttribute("open");
+    fillIntake(example.intake);
+    void reviewCase();
+  });
+  byId("examples").append(button);
+}
+
+fillIntake(examples[0].intake);
+void reviewCase();

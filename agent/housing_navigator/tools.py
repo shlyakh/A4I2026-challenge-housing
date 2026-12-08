@@ -604,3 +604,180 @@ def run_post_output_equity_audit(selected_tract_geoids: list[str]) -> dict[str, 
             "NOT to gate or rank individual eligibility."
         ),
     }
+
+
+_PII_NAME_RE = re.compile(
+    r"(?i)\b(my\s+name\s+is\s+|property\s+manager,?\s+)"
+    r"[A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,2}"
+)
+_PII_UNIT_RE = re.compile(
+    r"(?i)\b(dwelling\s+unit|apt\.?|apartment|room|rm\.?|suite|ste\.?)\s*[:#]?\s*"
+    r"\d+[A-Za-z]?(?:\s*(?:,|and)\s*\d+[A-Za-z]?)*"
+)
+_PII_PHONE_RE = re.compile(r"\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b")
+
+_HAZARD_CATALOG: list[tuple[str, str, tuple[str, ...], list[str]]] = [
+    (
+        "Heat / Hot Water Outage",
+        "Life-Safety Emergency",
+        ("heat", "radiator", "boiler", "furnace", "cold", "hot water", "freezing"),
+        [
+            "Timestamped photo of an indoor thermometer showing room temperature alongside a clock/date.",
+            "Log of consecutive days/hours without heat or hot water (note outdoor temperatures).",
+            "Copies/screenshots of written texts, emails, or repair requests sent to the landlord/management.",
+        ],
+    ),
+    (
+        "Electrical / Water Intrusion Hazard",
+        "Life-Safety Emergency",
+        ("electrical", "breaker", "fuse", "spark", "arcing", "wiring", "outlet", "panel"),
+        [
+            "Well-lit timestamped photos or short video of water dripping near the breaker panel, outlets, or fixtures (keep safe distance).",
+            "Record of tripped breakers, power loss, or burning smell dates.",
+            "Any prior landlord notices or utility/fire-department incident numbers.",
+        ],
+    ),
+    (
+        "Sewage / Plumbing Backup",
+        "Life-Safety Emergency",
+        ("sewage", "sewer", "raw", "toilet", "overflow", "drain", "pipe", "plumbing"),
+        [
+            "Timestamped photos of standing water, sewage backup, or non-functioning bathroom/kitchen fixtures.",
+            "Timeline of when the backup started and every notice given to property management.",
+        ],
+    ),
+    (
+        "Mold / Structural Moisture & Leak",
+        "Severe Habitability",
+        ("mold", "mildew", "leak", "ceiling", "roof", "damp", "water damage", "collapse"),
+        [
+            "Wide and close-up timestamped photos of visible mold growth, ceiling sagging, or active leaks (include a ruler or object for scale).",
+            "Medical notes or inhaler/clinic visit records if household members experience respiratory symptoms (for attorney review only—do NOT attach to public 311 logs).",
+        ],
+    ),
+    (
+        "Pest / Rodent Infestation",
+        "Habitability Violation",
+        ("rat", "mouse", "mice", "rodent", "roach", "cockroach", "bedbug", "pest", "vermin"),
+        [
+            "Timestamped photos of droppings, entry holes around pipes/baseboards, or infestation evidence.",
+            "Record of prior extermination requests and whether the landlord responded.",
+        ],
+    ),
+]
+
+
+def _scrub_public_311_text(text: str) -> str:
+    cleaned = _PII_NAME_RE.sub(r"\1[REDACTED NAME]", text)
+    cleaned = _PII_UNIT_RE.sub(r"\1 [REDACTED UNIT]", cleaned)
+    cleaned = _PII_PHONE_RE.sub("[REDACTED PHONE]", cleaned)
+    return cleaned.strip()
+
+
+def draft_311_inspection_packet(
+    crisis_narrative: str,
+    block_address_hint: str = "",
+    days_until_hearing: int | None = None,
+) -> dict[str, Any]:
+    """Draft a PII-safe 311 inspection request and pre-hearing evidence checklist.
+
+    Use this fallback tool when `search_habitability_complaints` finds zero open
+    residential 311 records on or near the tenant's block ("silent distress").
+    It maps plain-language complaints to municipal code categories, strips
+    citizen PII before drafting public 311 text, and tailors pre-hearing
+    evidence collection to the hearing deadline.
+
+    Args:
+        crisis_narrative: Plain-language description of the tenant's reported
+            habitability defects.
+        block_address_hint: Optional 100-block or street reference (never pass
+            exact tenant names or apartment numbers).
+        days_until_hearing: Optional integer number of days until the scheduled
+            court hearing (e.g., 3 for a Monday hearing on Friday).
+
+    Returns:
+        Structured 311 filing draft, detected municipal hazard categories,
+        urgency tier, photo/evidence checklist, and interim relief routing note.
+    """
+    raw_text = crisis_narrative.strip()
+    if not raw_text:
+        return {"error": "crisis_narrative must be non-empty."}
+
+    cfg = load_config()
+    scrubbed_narrative = _scrub_public_311_text(raw_text)
+    lowered = scrubbed_narrative.lower()
+
+    matched_categories: list[dict[str, str]] = []
+    checklist: list[str] = []
+    seen_items: set[str] = set()
+
+    for category, severity, keywords, items in _HAZARD_CATALOG:
+        if any(kw in lowered for kw in keywords):
+            matched_categories.append({"category": category, "severity": severity})
+            for item in items:
+                if item not in seen_items:
+                    seen_items.add(item)
+                    checklist.append(item)
+
+    if not matched_categories:
+        matched_categories.append(
+            {"category": "General Residential Habitability / Code Enforcement", "severity": "Habitability Violation"}
+        )
+        checklist.append(
+            "Timestamped wide and close-up photos of each reported defect plus written repair requests sent to the landlord."
+        )
+
+    checklist.extend(
+        [
+            "Lease agreement, rent receipts/ledger, and the 3-day/court nonpayment notice for the supervising attorney.",
+            "Save the 311 service-request confirmation number immediately upon filing so it can unlock habitability-contingent relief funds.",
+        ]
+    )
+
+    if days_until_hearing is not None and days_until_hearing <= 3:
+        urgency_tier = "CRITICAL (<= 72 hours to hearing)"
+        filing_strategy = (
+            "File an emergency 311 inspection request TODAY and request an expedited code inspection; "
+            "simultaneously submit an application to an eligible general arrears fund "
+            "(requires_open_habitability_case = FALSE) and bring the 311 confirmation number plus "
+            "timestamped photos to the supervising attorney before court."
+        )
+    elif days_until_hearing is not None and days_until_hearing <= 14:
+        urgency_tier = "HIGH (4-14 days to hearing)"
+        filing_strategy = (
+            "File the 311 inspection request immediately so an inspector can log an open violation "
+            "before the hearing date, while initiating a general arrears relief application in parallel."
+        )
+    else:
+        urgency_tier = "STANDARD (> 14 days or hearing date unscheduled)"
+        filing_strategy = (
+            "File the 311 inspection request to create an official municipal code record, document "
+            "landlord repair-deadline compliance under local statute, and apply for general arrears "
+            "assistance immediately while the inspection is pending."
+        )
+
+    block_ref = _scrub_public_311_text(block_address_hint) if block_address_hint else "[100-Block Address Pending Coordinator Confirmation]"
+    category_names = ", ".join(c["category"] for c in matched_categories)
+
+    return {
+        "metro_area": cfg.metro_area,
+        "urgency_tier": urgency_tier,
+        "days_until_hearing": days_until_hearing,
+        "detected_hazard_categories": matched_categories,
+        "pii_safe_311_draft": {
+            "property_type": "Residential",
+            "location_reference": block_ref,
+            "suggested_complaint_type": category_names,
+            "draft_narrative": (
+                f"Active residential habitability complaint ({category_names}) reported at "
+                f"{block_ref}: {scrubbed_narrative}. Requesting prompt municipal housing "
+                "code inspection and written violation record."
+            ),
+            "privacy_notice": (
+                "Tenant name, phone number, and unit number are excluded from this public-log draft; "
+                "provide unit access contact details only in the city portal's private callback fields."
+            ),
+        },
+        "pre_hearing_evidence_checklist": checklist,
+        "filing_and_relief_strategy": filing_strategy,
+    }

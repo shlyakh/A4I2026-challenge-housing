@@ -1,6 +1,26 @@
 # Housing Stability & Eviction Prevention Navigator (`agent/`)
 
-Python **Google ADK** agent for internal legal-aid paralegals and municipal eviction-prevention coordinators.
+Python **Google ADK** multi-agent application for internal legal-aid paralegals and municipal eviction-prevention coordinators (**Track 1: Today at Intake**, with a zero-refactor plug-in slot for **Track 2: This Relief Cycle**).
+
+## Multi-Agent Architecture (`AgentTool` Orchestration)
+
+One Root Coordinator (`housing_stability_navigator`) stays in control of the multi-turn conversation and calls three scoped specialist sub-agents via `AgentTool`:
+
+```text
+housing_stability_navigator (Root Coordinator — LlmAgent)
+├── AgentTool: habitability_evidence_researcher
+│     ├── search_habitability_complaints   (AI.EMBED + VECTOR_SEARCH + decoy audit)
+│     └── bigquery_mcp_toolset             (Google-managed BigQuery MCP, read-only)
+├── AgentTool: policy_and_tract_researcher
+│     ├── match_relief_programs_and_statutes
+│     ├── get_tract_displacement_context   (4x-safe CTE, 11-char GEOIDs, NO audit_*)
+│     └── bigquery_mcp_toolset             (Google-managed BigQuery MCP, read-only)
+└── AgentTool: equity_audit_and_fallback_agent
+      ├── run_post_output_equity_audit     (ONLY tool reading audit_* columns)
+      └── draft_311_inspection_packet      (PII-safe zero-311 fallback + photo checklist)
+```
+
+> **Physical `audit_*` Isolation:** Neither Track 1 research sub-agent has access to `run_post_output_equity_audit`, guaranteeing by architecture that demographic shares never leak into intake triage or eligibility recommendations.
 
 ## Structure
 
@@ -12,21 +32,15 @@ agent/
 ├── requirements.txt             # pip / Cloud Run requirements
 └── housing_navigator/           # ADK agent package (discovered by `adk web`)
     ├── __init__.py              # Exposes `agent` for ADK discovery
-    ├── agent.py                 # Defines `root_agent = LlmAgent(...)`
+    ├── agent.py                 # Defines `root_agent` + `AgentTool` orchestration
+    ├── sub_agents.py            # Scoped Track 1 research & governance specialist agents
     ├── config.py                # Env-driven GCP, BigQuery, Metro, and MCP config
-    ├── prompts.py               # System instructions, Stabilization Brief schema, guardrails
+    ├── prompts.py               # Root + per-specialist system instructions & guardrails
     ├── mcp_tools.py             # Google-managed BigQuery MCP server (`McpToolset`)
-    └── tools.py                 # Custom BigQuery Vector Search & eligibility domain tools
+    └── tools.py                 # 5 custom BigQuery Vector Search, eligibility & fallback tools
 ```
 
-## Custom Domain Tools (`housing_navigator/tools.py`)
-
-1. **`search_habitability_complaints`** — Runs brute-force BigQuery `VECTOR_SEARCH` (`AI.EMBED` with `gemini-embedding-2`, `top_k=18`) over `a4i_housing.complaints_embedded`, then applies hard relational filters (`property_type = 'Residential' AND closed_date IS NULL`) and returns **both** eligible matches and excluded near-misses (`DECOY-*` Commercial / Closed cases) with rejection reasons.
-2. **`match_relief_programs_and_statutes`** — Enforces `requires_open_habitability_case` and `residential_tenants_only` against `rental_relief_program_bulletins`, routes zero-311 "silent distress" cases to general arrears funds, and returns local `municipal_housing_ordinance_statutes`.
-3. **`get_tract_displacement_context`** — Pre-aggregates 4-quarter `court_eviction_filings` in a CTE before joining `acs_tract_housing_tenure` and open 311 counts (avoiding 4× fan-out), preserves 11-character leading-zero GEOIDs, and strictly omits `audit_*` demographic columns.
-4. **`run_post_output_equity_audit`** — Strictly post-output Equity Audit comparing selected tracts' `audit_*` shares and `no_vehicle_rate` against the metro baseline and unselected silent-distress tracts.
-
-## Local Setup & Testing (`adk web`)
+## Local Setup & Testing (`adk web` in Cloud Shell)
 
 1. **Prerequisites** (from the Data Lane):
    - Five tables loaded into `<PROJECT_ID>.a4i_housing`
@@ -38,21 +52,14 @@ agent/
    ```bash
    cd agent
    cp .env.example .env
-   # Edit .env and set GOOGLE_CLOUD_PROJECT and A4I_METRO
+   # Edit .env: set GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION=global, GOOGLE_GENAI_MODEL=gemini-3.8-flash, A4I_METRO
 
    python3 -m venv .venv
    source .venv/bin/activate
    pip install -r requirements.txt
-   # Or with uv: uv venv && uv pip install -r requirements.txt
    ```
 
-3. **Authenticate with Google Cloud (once per machine / Cloud Shell):**
-
-   ```bash
-   gcloud auth application-default login
-   ```
-
-4. **Launch ADK Web UI:**
+3. **Launch ADK Web UI:**
 
    ```bash
    # In Cloud Shell (matches Web Preview on port 8080):
@@ -62,8 +69,21 @@ agent/
    adk web --port 8080
    ```
 
-   Open **Web Preview → Preview on port 8080** (or `http://localhost:8080`), select **`housing_navigator`**, and test with:
-   > *"A mother of two has a Monday 9am nonpayment hearing. Radiators have been ice cold for two weeks and ceiling water is dripping near the kitchen breaker box. Check open residential complaints, explain any excluded decoys, match relief funds and statutes, and draft a Tenant Stabilization Brief."*
+   Open **Web Preview → Preview on port 8080** and select **`housing_navigator`**.
+
+## Track 1 Verification Prompts
+
+1. **Urgent Monday Intake + Decoy Trap Check** *(verifies `VECTOR_SEARCH`, `DECOY-*` rejection, statutes, relief funds, `[Modeled]` provenance, and 7-section Stabilization Brief)*:
+   > A mother of two has a Monday 9am nonpayment hearing (3 days away). Radiators have been ice cold for two weeks and water from upstairs is dripping near the kitchen breaker box. Corroborate open residential 311 complaints, explain any excluded decoys, match applicable statutes and emergency relief funds, include tract context, and draft a Tenant Stabilization Brief.
+
+2. **Zero-311 "Silent Distress" Fallback Check** *(verifies routing to `requires_open_habitability_case = FALSE` funds + `draft_311_inspection_packet`)*:
+   > Suppose there are NO open residential 311 complaints on this tenant's block (hearing in 2 days, severe sewage backup and mold). Which relief funds can we apply for today, and draft a PII-safe 311 inspection request plus pre-hearing evidence checklist for the paralegal.
+
+3. **Post-Output Equity Audit Check** *(verifies isolated `equity_audit_and_fallback_agent`)*:
+   > Show me the top 5 compounding hotspot tracts in the metro, then run a post-output Equity Audit comparing those 5 tracts against the metro baseline and unselected silent-distress tracts.
+
+4. **BigQuery Managed MCP Verification**:
+   > Using BigQuery MCP, list the tables in `a4i_housing` and confirm `complaints_embedded` is present.
 
 ## Deploy to Google Cloud Run
 
@@ -79,4 +99,4 @@ gcloud run deploy housing-stability-navigator \
   --set-env-vars "GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=global,GOOGLE_GENAI_MODEL=gemini-3.8-flash,A4I_DATASET=a4i_housing,A4I_LOCATION=US,A4I_VERTEX_CONNECTION=us.a4i-vertex,A4I_METRO=San Francisco,ENABLE_BIGQUERY_MCP=true"
 ```
 
-*(Ensure the Cloud Run service account has BigQuery Job User, BigQuery Data Viewer, BigQuery Connection User, and Vertex AI User roles.)*
+*(Keep `--region us-central1` for Cloud Run itself while setting `GOOGLE_CLOUD_LOCATION=global` inside `--set-env-vars` so `gemini-3.8-flash` / `gemini-4-hydrogen` resolve cleanly. Ensure the Cloud Run service account has BigQuery Job User, BigQuery Data Viewer, BigQuery Connection User, and Vertex AI User roles.)*

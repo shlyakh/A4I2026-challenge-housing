@@ -1,4 +1,4 @@
-"""Specialist sub-agents for Track 1 (Today at Intake) and Governance/Fallback.
+"""Specialist sub-agents for Track 1 (Today at Intake), Legal Writing, and UI Formatting.
 
 Physical separation of tools guarantees that `audit_*` demographic columns can
 ONLY be accessed by `equity_audit_and_fallback_agent` strictly after triage,
@@ -17,8 +17,11 @@ from .mcp_tools import build_bigquery_mcp_toolset
 from .prompts import (
     build_equity_fallback_instruction,
     build_habitability_researcher_instruction,
+    build_legal_document_writer_instruction,
     build_policy_tract_researcher_instruction,
+    build_ui_formatter_instruction,
 )
+from .schemas import NavigatorResponse
 from .tools import (
     draft_311_inspection_packet,
     get_tract_displacement_context,
@@ -30,15 +33,16 @@ from .tools import (
 
 @dataclass(frozen=True)
 class Track1SubAgents:
-    """Container holding the three scoped Track 1 specialist sub-agents."""
+    """Container holding the four scoped Track 1 specialist sub-agents."""
 
     habitability_evidence_researcher: LlmAgent
     policy_and_tract_researcher: LlmAgent
     equity_audit_and_fallback_agent: LlmAgent
+    legal_document_writer_agent: LlmAgent
 
 
 def build_track1_sub_agents(cfg: AgentConfig) -> Track1SubAgents:
-    """Instantiate the three scoped Track 1 specialist LlmAgents.
+    """Instantiate the four scoped Track 1 specialist LlmAgents.
 
     Each BigQuery-reading researcher receives its own `McpToolset` instance so
     parallel `AgentTool` invocations never share a single MCP HTTP session.
@@ -98,8 +102,36 @@ def build_track1_sub_agents(cfg: AgentConfig) -> Track1SubAgents:
         ],
     )
 
+    legal_document_writer_agent = LlmAgent(
+        name="legal_document_writer_agent",
+        model=cfg.gemini_model,
+        description=(
+            "Drafts a print-ready Tenant Action Checklist Handout and Supervising "
+            "Attorney Corroboration Brief from verified case facts following the "
+            "Columbia Law School Writing Center's Clear and Active Legal Writing standard."
+        ),
+        instruction=build_legal_document_writer_instruction(cfg),
+        tools=[],
+    )
+
     return Track1SubAgents(
         habitability_evidence_researcher=habitability_evidence_researcher,
         policy_and_tract_researcher=policy_and_tract_researcher,
         equity_audit_and_fallback_agent=equity_audit_and_fallback_agent,
+        legal_document_writer_agent=legal_document_writer_agent,
+    )
+
+
+def build_ui_response_formatter(cfg: AgentConfig) -> LlmAgent:
+    """Create the tool-free Stage 2 formatter enforcing strict Frontend JSON output."""
+    return LlmAgent(
+        name="ui_response_formatter",
+        model=cfg.gemini_model,
+        description=(
+            "Converts the coordinator's verified intake draft into strict "
+            "NavigatorResponse Pydantic JSON for the Frontend UI."
+        ),
+        instruction=build_ui_formatter_instruction(cfg),
+        output_schema=NavigatorResponse,
+        output_key="ui_payload",
     )

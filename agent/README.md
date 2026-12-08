@@ -2,25 +2,35 @@
 
 Python **Google ADK** multi-agent application for internal legal-aid paralegals and municipal eviction-prevention coordinators (**Track 1: Today at Intake**, with a zero-refactor plug-in slot for **Track 2: This Relief Cycle**).
 
-## Multi-Agent Architecture (`AgentTool` Orchestration)
+## Multi-Agent Pipeline (`SequentialAgent` + `AgentTool` + Strict Frontend JSON)
 
-One Root Coordinator (`housing_stability_navigator`) stays in control of the multi-turn conversation and calls three scoped specialist sub-agents via `AgentTool`:
+Every turn executes a clean 2-stage `SequentialAgent` pipeline (`root_agent = housing_stability_navigator`) so tool calling and strict Pydantic JSON output never conflict:
 
 ```text
-housing_stability_navigator (Root Coordinator — LlmAgent)
-├── AgentTool: habitability_evidence_researcher
-│     ├── search_habitability_complaints   (AI.EMBED + VECTOR_SEARCH + decoy audit)
-│     └── bigquery_mcp_toolset             (Google-managed BigQuery MCP, read-only)
-├── AgentTool: policy_and_tract_researcher
-│     ├── match_relief_programs_and_statutes
-│     ├── get_tract_displacement_context   (4x-safe CTE, 11-char GEOIDs, NO audit_*)
-│     └── bigquery_mcp_toolset             (Google-managed BigQuery MCP, read-only)
-└── AgentTool: equity_audit_and_fallback_agent
-      ├── run_post_output_equity_audit     (ONLY tool reading audit_* columns)
-      └── draft_311_inspection_packet      (PII-safe zero-311 fallback + photo checklist)
+housing_stability_navigator (SequentialAgent)
+├── Stage 1: intake_coordinator (LlmAgent, output_key="coordinator_draft")
+│     ├── AgentTool: habitability_evidence_researcher
+│     │     ├── search_habitability_complaints   (AI.EMBED + VECTOR_SEARCH + decoy audit)
+│     │     └── bigquery_mcp_toolset             (Google-managed BigQuery MCP, read-only)
+│     ├── AgentTool: policy_and_tract_researcher
+│     │     ├── match_relief_programs_and_statutes
+│     │     ├── get_tract_displacement_context   (4x-safe CTE, 11-char GEOIDs, NO audit_*)
+│     │     └── bigquery_mcp_toolset             (Google-managed BigQuery MCP, read-only)
+│     ├── AgentTool: equity_audit_and_fallback_agent
+│     │     ├── run_post_output_equity_audit     (ONLY tool reading audit_* columns)
+│     │     └── draft_311_inspection_packet      (PII-safe zero-311 fallback + photo checklist)
+│     └── AgentTool: legal_document_writer_agent (Columbia Law Clear & Active Legal Writing)
+└── Stage 2: ui_response_formatter (LlmAgent, tool-free, output_schema=NavigatorResponse, output_key="ui_payload")
 ```
 
-> **Physical `audit_*` Isolation:** Neither Track 1 research sub-agent has access to `run_post_output_equity_audit`, guaranteeing by architecture that demographic shares never leak into intake triage or eligibility recommendations.
+### Frontend UI JSON Contract (`housing_navigator/schemas.py`)
+
+Every response conforms to **`NavigatorResponse`** (also stored in `session.state["ui_payload"]`) with a top-level `mode` discriminator:
+
+- **`"clarify"`** — Missing key intake context: returns 1–3 crisp `clarifying_questions` with clickable `quick_replies` chips.
+- **`"triage_summary"`** — Summary first (`summary_for_paralegal`, 2–4 plain-English sentences the paralegal can read aloud to the tenant) + expandable structured `details` (311 matches, rejected `DECOY-*` drawer, relief funds + `intake_url`s, statutes, `[Modeled]` tract context) + `suggested_next_actions`.
+- **`"printable_legal_packet"`** — On-demand printable **`Tenant Action Checklist`** (`[ ]` checkboxes with owner & deadline) + **`Supervising Attorney Brief`**, drafted by `legal_document_writer_agent` following the **Columbia Law School Writing Center — Clear and Active Legal Writing** standard (active voice, plain English, no nominalizations, short scannable blocks).
+- **`"equity_audit"`** — Post-output fairness comparison (`selected_tracts` vs. `metro_baseline` vs. `silent_distress_unselected`) physically isolated to `equity_audit_and_fallback_agent`.
 
 ## Structure
 
@@ -32,10 +42,11 @@ agent/
 ├── requirements.txt             # pip / Cloud Run requirements
 └── housing_navigator/           # ADK agent package (discovered by `adk web`)
     ├── __init__.py              # Exposes `agent` for ADK discovery
-    ├── agent.py                 # Defines `root_agent` + `AgentTool` orchestration
-    ├── sub_agents.py            # Scoped Track 1 research & governance specialist agents
+    ├── agent.py                 # Defines `root_agent = SequentialAgent(...)`
+    ├── sub_agents.py            # 4 Track 1 specialists + tool-free `ui_response_formatter`
+    ├── schemas.py               # Vertex-AI-safe Pydantic `NavigatorResponse` JSON contract
     ├── config.py                # Env-driven GCP, BigQuery, Metro, and MCP config
-    ├── prompts.py               # Root + per-specialist system instructions & guardrails
+    ├── prompts.py               # 3-stage interactive + Columbia Law legal writing prompts
     ├── mcp_tools.py             # Google-managed BigQuery MCP server (`McpToolset`)
     └── tools.py                 # 5 custom BigQuery Vector Search, eligibility & fallback tools
 ```
@@ -62,28 +73,27 @@ agent/
 3. **Launch ADK Web UI:**
 
    ```bash
-   # In Cloud Shell (matches Web Preview on port 8080):
    adk web --port 8080 --allow_origins "regex:https://.*\.cloudshell\.dev"
-
-   # Or locally on your laptop:
-   adk web --port 8080
    ```
 
    Open **Web Preview → Preview on port 8080** and select **`housing_navigator`**.
 
-## Track 1 Verification Prompts
+## Track 1 Interactive Verification Flow
 
-1. **Urgent Monday Intake + Decoy Trap Check** *(verifies `VECTOR_SEARCH`, `DECOY-*` rejection, statutes, relief funds, `[Modeled]` provenance, and 7-section Stabilization Brief)*:
-   > A mother of two has a Monday 9am nonpayment hearing (3 days away). Radiators have been ice cold for two weeks and water from upstairs is dripping near the kitchen breaker box. Corroborate open residential 311 complaints, explain any excluded decoys, match applicable statutes and emergency relief funds, include tract context, and draft a Tenant Stabilization Brief.
+1. **Turn 1 — Clarify Mode (`mode: "clarify"`):**
+   > A tenant just walked in with an eviction notice and needs help.
+   *(Expect 2–3 short clarifying questions with `quick_replies` chips—no wall of text.)*
 
-2. **Zero-311 "Silent Distress" Fallback Check** *(verifies routing to `requires_open_habitability_case = FALSE` funds + `draft_311_inspection_packet`)*:
-   > Suppose there are NO open residential 311 complaints on this tenant's block (hearing in 2 days, severe sewage backup and mold). Which relief funds can we apply for today, and draft a PII-safe 311 inspection request plus pre-hearing evidence checklist for the paralegal.
+2. **Turn 2 — Summary-First Triage (`mode: "triage_summary"`):**
+   > Her hearing is Monday at 9am (in 3 days). Radiators have been ice cold for two weeks and water is leaking near the kitchen breaker box.
+   *(Expect short `summary_for_paralegal`, corroborated open residential 311 matches via `VECTOR_SEARCH`, rejected `DECOY-*` near-misses with reasons, eligible relief funds + `intake_url`s, statutes, and `[Modeled]` tract context.)*
 
-3. **Post-Output Equity Audit Check** *(verifies isolated `equity_audit_and_fallback_agent`)*:
-   > Show me the top 5 compounding hotspot tracts in the metro, then run a post-output Equity Audit comparing those 5 tracts against the metro baseline and unselected silent-distress tracts.
+3. **Turn 3 — Printable Columbia Law Checklist (`mode: "printable_legal_packet"`):**
+   > Generate the printable legal checklist and supervising attorney brief for this case.
+   *(Expect active-voice, plain-English `tenant_checklist_items`, `tenant_handout_markdown`, and `attorney_brief_markdown`.)*
 
-4. **BigQuery Managed MCP Verification**:
-   > Using BigQuery MCP, list the tables in `a4i_housing` and confirm `complaints_embedded` is present.
+4. **Turn 4 — Post-Output Equity Audit (`mode: "equity_audit"`):**
+   > Run a post-output Equity Audit on the top 5 compounding hotspot tracts in this metro.
 
 ## Deploy to Google Cloud Run
 
@@ -98,5 +108,3 @@ gcloud run deploy housing-stability-navigator \
   --min-instances 1 \
   --set-env-vars "GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=global,GOOGLE_GENAI_MODEL=gemini-3.8-flash,A4I_DATASET=a4i_housing,A4I_LOCATION=US,A4I_VERTEX_CONNECTION=us.a4i-vertex,A4I_METRO=San Francisco,ENABLE_BIGQUERY_MCP=true"
 ```
-
-*(Keep `--region us-central1` for Cloud Run itself while setting `GOOGLE_CLOUD_LOCATION=global` inside `--set-env-vars` so `gemini-3.8-flash` / `gemini-4-hydrogen` resolve cleanly. Ensure the Cloud Run service account has BigQuery Job User, BigQuery Data Viewer, BigQuery Connection User, and Vertex AI User roles.)*

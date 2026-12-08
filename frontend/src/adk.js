@@ -1,10 +1,9 @@
-import { newCaseId } from "./agent.js";
-
-const appName = "housing_navigator";
 const modes = new Set(["clarify", "triage_summary", "printable_legal_packet", "equity_audit"]);
 const urgencyLabels = new Map([["CRITICAL_72H", "Within 72 hours"], ["HIGH_14D", "Within 14 days"]]);
 const toolLabels = new Map([
   ["search_habitability_complaints", "Searched city records"],
+  ["habitability_evidence_researcher", "Reviewed housing complaints"],
+  ["policy_and_tract_researcher", "Reviewed relief and housing rules"],
   ["match_relief_programs_and_statutes", "Checked relief and housing rules"],
   ["get_tract_displacement_context", "Retrieved tract context"],
   ["draft_311_inspection_packet", "Drafted a 311 inspection request"],
@@ -14,19 +13,22 @@ const toolLabels = new Map([
  * @typedef {import("./agent.js").Intake} Intake
  * @typedef {import("./agent.js").AgentTurn} AgentTurn
  * @typedef {import("./agent.js").Brief} Brief
- * @typedef {import("./agent.js").IntakeAgent} IntakeAgent
+ * @typedef {import("./history.js").CaseMessage} CaseMessage
+ * @typedef {import("./history.js").CaseSnapshot} CaseSnapshot
+ * @typedef {import("./history.js").CaseSummary} CaseSummary
  */
 
-/** @param {string} path @param {object} body */
-async function post(path, body) {
+/** @param {string} path @param {object} [body] */
+async function request(path, body) {
   const response = await fetch(path, {
-    method: "POST",
+    method: body ? "POST" : "GET",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(120_000),
   });
-  if (!response.ok) throw new Error("The ADK service returned HTTP " + response.status + ".");
-  return response.json();
+  const result = await response.json();
+  if (!response.ok) throw new Error(result?.error ?? "The agent could not complete the request.");
+  return result;
 }
 
 /** @param {string} text */
@@ -50,7 +52,7 @@ function readPayload(events) {
       if (text) return parsePayload(text);
     }
   }
-  throw new Error("Gary’s response formatter did not return a structured case.");
+  throw new Error("The agent’s response formatter did not return a structured case.");
 }
 
 /** @param {any[]} events */
@@ -92,7 +94,7 @@ function mapTurn(sessionId, intake, events, previous) {
   const payload = readPayload(events);
   if (!modes.has(payload?.mode) || typeof payload.metro_area !== "string" ||
       typeof payload.summary_for_paralegal !== "string") {
-    throw new Error("Gary’s response formatter returned an incomplete case.");
+    throw new Error("The agent’s response formatter returned an incomplete case.");
   }
 
   const data = payload.mode === "triage_summary" ? payload.details : null;
@@ -173,36 +175,61 @@ function mapTurn(sessionId, intake, events, previous) {
   };
 }
 
-/** @returns {IntakeAgent} */
+/** @param {string} sessionId @param {string} text @param {Intake} intake @param {AgentTurn} [previous] */
+async function run(sessionId, text, intake, previous) {
+  const events = await request("/run", { sessionId, text });
+  return mapTurn(sessionId, intake, events, previous);
+}
+
 export function createAdkAgent() {
-  /** @type {string | undefined} */
-  let userId;
-  /** @type {Map<string, Intake>} */
-  const intakes = new Map();
-
-  /** @param {string} activeUserId @param {string} sessionId @param {string} text @param {Intake} intake @param {AgentTurn} [previous] */
-  async function run(activeUserId, sessionId, text, intake, previous) {
-    const events = await post("/run", {
-      appName, userId: activeUserId, sessionId, newMessage: { role: "user", parts: [{ text }] },
-    });
-    return mapTurn(sessionId, intake, events, previous);
-  }
-
   return {
+    /** @param {Intake} intake */
     async review(intake) {
-      userId ??= "preview-" + newCaseId();
-      const session = await post("/apps/" + appName + "/users/" + userId + "/sessions", {});
+      const session = await request("/api/cases", intake);
       if (typeof session?.id !== "string" || !session.id) throw new Error("ADK did not return a session ID.");
       const message = "Street block: " + intake.block + "\nHearing date: " + (intake.hearingDate || "Unknown") +
         "\nTenant's account: " + intake.description;
-      const turn = await run(userId, session.id, message, intake);
-      intakes.set(turn.sessionId, intake);
-      return turn;
+      return run(session.id, message, intake);
     },
-    followUp(current, question) {
-      const intake = intakes.get(current.sessionId);
-      if (!userId || !intake) throw new Error("This ADK preview session has ended. Start a new intake.");
-      return run(userId, current.sessionId, question, intake, current);
+    /** @param {AgentTurn} current @param {string} question @param {Intake} intake */
+    followUp(current, question, intake) {
+      return run(current.sessionId, question, intake, current);
+    },
+    /** @returns {Promise<CaseSummary[]>} */
+    async listCases() {
+      const result = await request("/api/cases");
+      return result.cases;
+    },
+    /** @param {string} id @returns {Promise<CaseSnapshot>} */
+    async loadCase(id) {
+      const { intake, events } = await request("/api/cases/" + encodeURIComponent(id));
+      /** @type {Map<string, any[]>} */
+      const invocations = new Map();
+      for (const event of events) {
+        if (!event.invocationId) continue;
+        const group = invocations.get(event.invocationId) ?? [];
+        group.push(event);
+        invocations.set(event.invocationId, group);
+      }
+
+      /** @type {CaseMessage[]} */
+      const messages = [];
+      /** @type {AgentTurn | undefined} */
+      let turn;
+      for (const group of invocations.values()) {
+        const formatted = group.some((event) => event.actions?.stateDelta?.ui_payload != null ||
+          event.author === "ui_response_formatter" && event.content?.parts?.some((/** @type {any} */ part) => part.text));
+        if (!formatted) continue;
+        const next = mapTurn(id, intake, group, turn);
+        if (turn) {
+          const text = group.find((event) => event.author === "user")?.content?.parts?.[0]?.text;
+          if (text) messages.push({ role: "user", text });
+        }
+        turn = { ...next, activity: next.activity ?? turn?.activity };
+        messages.push({ role: "assistant", turn });
+      }
+      if (!turn) throw new Error("This case has no completed review.");
+      return { intake, turn, messages };
     },
   };
 }

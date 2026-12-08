@@ -14,7 +14,6 @@
       <div class="topbar-inner mx-auto flex max-w-[83rem] items-center justify-between gap-4">
         <div class="brand flex items-center gap-3"><span class="brand-mark" aria-hidden="true"></span> Housing Navigator</div>
         <div class="topbar-actions flex items-center">
-          <div class="workspace-label"><span class="status-dot"></span> <span id="workspace-mode">Demo workspace</span></div>
           <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Dark mode" aria-pressed="false">
             <span class="theme-icon" aria-hidden="true"></span><span>Dark mode</span>
           </button>
@@ -52,7 +51,7 @@
           <form id="intake-form">
             <div class="field-grid grid gap-3">
               <label>Street block
-                <input name="block" id="block" required maxlength="120" aria-describedby="intake-note" placeholder="400 block of Example Street">
+                <input name="block" id="block" required maxlength="120" aria-describedby="intake-note" placeholder="Street block and city">
               </label>
               <label>Hearing date <span class="optional">(optional)</span>
                 <input name="hearingDate" type="date" id="hearing-date">
@@ -61,15 +60,11 @@
             <label>What happened?
               <textarea name="description" rows="3" id="description" required maxlength="1200" placeholder="Describe the housing issue in your own words"></textarea>
             </label>
-            <p class="field-note" id="intake-note">Use fictional case details for this demo.</p>
+            <p class="field-note" id="intake-note">Use a street block. Omit names, unit numbers, and contact details.</p>
             <p class="error" id="intake-error" role="alert" hidden></p>
           </form>
           <div class="form-actions flex flex-wrap items-center" id="intake-actions">
             <button class="button primary" id="review-intake" type="submit" form="intake-form" disabled>Review case</button>
-            <details class="example-picker" id="example-picker" hidden>
-              <summary>Try an example</summary>
-              <div class="example-menu" id="examples"></div>
-            </details>
           </div>
           <p class="field-note" id="workspace-startup" role="status">Loading intake controls…</p>
         </section>
@@ -77,7 +72,7 @@
         <section class="panel brief-panel min-w-0 bg-surface" aria-labelledby="brief-title">
           <header class="brief-heading flex justify-between">
             <h2 id="brief-title" tabindex="-1">Tenant Stabilization Brief</h2>
-            <span id="brief-status" class="tag neutral" hidden>Sample draft</span>
+            <span id="brief-status" class="tag neutral" hidden>Draft for review</span>
           </header>
           <div id="brief-overview"></div>
           <nav class="tab-bar" id="brief-sections" aria-label="Brief sections" hidden>

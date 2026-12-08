@@ -1,16 +1,7 @@
-import { adkExamples, examples, mockAgent } from "./agent.js";
 import { createAdkAgent } from "./adk.js";
-import { liveAgent, listSavedCases, loadSavedCase } from "./api.js";
-import { createRecentCases } from "./history.js";
 import "./theme.js";
 
-const deployedAdk = document.querySelector('meta[name="housing-agent-mode"][content="adk"]') !== null;
-const mode = deployedAdk ? "adk" : new URLSearchParams(window.location.search).get("mode");
-const isAdk = mode === "adk";
-const useSavedCasesApi = mode === "live";
-const isLive = isAdk || useSavedCasesApi;
-const agent = isAdk ? createAdkAgent() : (isLive ? liveAgent : mockAgent);
-const recentCases = createRecentCases(!isLive);
+const agent = createAdkAgent();
 
 /** @typedef {import("./agent.js").AgentTurn} AgentTurn */
 /** @typedef {import("./agent.js").Intake} Intake */
@@ -54,8 +45,6 @@ const citationStatus = byId("citation-status");
 let turn = null;
 /** @type {Intake | null} */
 let reviewedIntake = null;
-/** @type {CaseMessage[]} */
-let transcript = [];
 let historyView = 0;
 let intakeExpanded = true;
 /** @type {BriefSection} */
@@ -139,22 +128,6 @@ function showMessage(entry) {
   }
 }
 
-/** @param {CaseMessage} entry */
-function recordMessage(entry) {
-  transcript.push(entry);
-  showMessage(entry);
-}
-
-function saveActiveCase() {
-  if (!reviewedIntake || !turn) return;
-  recentCases.save({
-    intake: reviewedIntake,
-    turn,
-    messages: [...transcript],
-    updatedAt: new Date().toISOString(),
-  });
-}
-
 /** @param {string} id @param {string} text */
 function setError(id, text) {
   const error = byId(id);
@@ -169,7 +142,7 @@ function updateControls() {
   reviewButton.textContent = pending === "review" ? "Reviewing…" : "Review case";
   intakeForm.hidden = !intakeExpanded;
   reviewButton.hidden = !intakeExpanded;
-  byId("intake-actions").hidden = !intakeExpanded && isLive;
+  byId("intake-actions").hidden = !intakeExpanded;
   intakeToggle.hidden = !turn;
   intakeToggle.disabled = pending !== null;
   intakeToggle.setAttribute("aria-expanded", String(intakeExpanded));
@@ -177,9 +150,6 @@ function updateControls() {
   intakeExcerpt.hidden = intakeExpanded || !reviewedIntake;
   intakeExcerpt.textContent = reviewedIntake?.description ?? "";
   for (const input of [block, hearingDate, description]) input.disabled = pending !== null;
-  for (const button of document.querySelectorAll("#examples button")) {
-    /** @type {HTMLButtonElement} */ (button).disabled = pending !== null;
-  }
   question.disabled = !turn || pending !== null;
   question.placeholder = turn ? "Ask about this case…" : "Review a case to ask a question";
   sendButton.disabled = question.disabled;
@@ -233,7 +203,7 @@ function renderEvidence(brief) {
     section.append(evidence);
   } else {
     const empty = node("div", "empty-evidence");
-    empty.append(node("strong", "", isLive ? "No open 311 match found" : "No open match in this demo"), node("p", "", "The tenant’s report still needs review. Use the next steps to gather additional evidence."));
+    empty.append(node("strong", "", "No open 311 match found"), node("p", "", "The tenant’s report still needs review. Use the next steps to gather additional evidence."));
     section.append(empty);
   }
   if (brief.excluded.length) {
@@ -394,7 +364,7 @@ function renderBrief() {
   const urgencyTag = byId("brief-urgency");
   urgencyTag.hidden = !brief?.urgency;
   urgencyTag.textContent = brief?.urgency ?? "";
-  byId("metro").textContent = brief?.metro ?? (isLive ? "Intake workspace" : "San Francisco, CA");
+  byId("metro").textContent = brief?.metro ?? "Intake workspace";
   byId("workspace-title").textContent = brief?.block ?? "New housing intake";
   if (!brief) {
     citationStatus.hidden = true;
@@ -427,7 +397,7 @@ function renderBrief() {
   if (turn?.activity?.length) {
     const activity = node("details", "activity");
     activity.open = wasOpen;
-    activity.append(node("summary", "", "What the agent checked" + (isLive ? "" : " · Sample")));
+    activity.append(node("summary", "", "What the agent checked"));
     const steps = node("ul", "activity-list");
     for (const step of turn.activity) {
       const item = node("li");
@@ -446,7 +416,6 @@ function renderBrief() {
 function clearCase() {
   turn = null;
   reviewedIntake = null;
-  transcript = [];
   intakeExpanded = true;
   activeSection = "evidence";
   overview.replaceChildren();
@@ -474,8 +443,7 @@ async function reviewCase(focusBrief = false) {
     reviewedIntake = intake;
     intakeExpanded = false;
     messages.replaceChildren();
-    recordMessage({ role: "assistant", turn });
-    saveActiveCase();
+    showMessage({ role: "assistant", turn });
   } catch (error) {
     setError("intake-error", error instanceof Error ? error.message : "Couldn’t review the intake. Try again.");
   } finally {
@@ -489,16 +457,15 @@ async function reviewCase(focusBrief = false) {
 /** @param {string} text */
 async function sendQuestion(text) {
   const prompt = text.trim();
-  if (!turn || !prompt || pending) return;
+  if (!turn || !reviewedIntake || !prompt || pending) return;
   pending = "follow-up";
   setError("chat-error", "");
   updateControls();
   try {
-    const result = await agent.followUp(turn, prompt);
+    const result = await agent.followUp(turn, prompt, reviewedIntake);
     turn = { ...result, activity: result.activity ?? turn.activity };
-    recordMessage({ role: "user", text: prompt });
-    recordMessage({ role: "assistant", turn });
-    saveActiveCase();
+    showMessage({ role: "user", text: prompt });
+    showMessage({ role: "assistant", turn });
     question.value = "";
     renderBrief();
   } catch (error) {
@@ -524,21 +491,15 @@ function restoreCase(snapshot) {
   fillIntake(snapshot.intake);
   turn = snapshot.turn;
   intakeExpanded = false;
-  transcript = [...snapshot.messages];
   messages.replaceChildren();
-  for (const entry of transcript) showMessage(entry);
+  for (const entry of snapshot.messages) showMessage(entry);
   updateControls();
   renderBrief();
 }
 
 /** @param {CaseSummary[]} [saved] */
 function renderHistory(saved = []) {
-  const cases = new Map(saved.map((item) => [item.sessionId, item]));
-  for (const item of recentCases.list()) {
-    const savedItem = cases.get(item.sessionId);
-    if (!savedItem || item.updatedAt >= savedItem.updatedAt) cases.set(item.sessionId, item);
-  }
-  const sorted = [...cases.values()].sort((first, second) => second.updatedAt.localeCompare(first.updatedAt));
+  const sorted = [...saved].sort((first, second) => second.updatedAt.localeCompare(first.updatedAt));
   historyList.replaceChildren();
   if (!sorted.length) {
     historyList.append(node("li", "history-empty", "Review an intake to add your first case."));
@@ -565,14 +526,9 @@ async function selectCase(item) {
   setError("history-error", "");
   const view = ++historyView;
   try {
-    let snapshot = recentCases.find(item.sessionId);
-    if (useSavedCasesApi && (!snapshot || snapshot.updatedAt < item.updatedAt)) {
-      historyNote.textContent = "Opening the saved case…";
-      snapshot = await loadSavedCase(item.sessionId);
-      if (!historyDialog.open || view !== historyView) return;
-      recentCases.save(snapshot);
-    }
-    if (!snapshot) throw new Error("This case is no longer available.");
+    historyNote.textContent = "Opening the saved case…";
+    const snapshot = await agent.loadCase(item.sessionId);
+    if (!historyDialog.open || view !== historyView) return;
     restoreCase(snapshot);
     historyDialog.close();
     historyButton.focus();
@@ -586,20 +542,17 @@ async function selectCase(item) {
 async function openHistory() {
   const view = ++historyView;
   setError("history-error", "");
-  renderHistory();
-  historyNote.textContent = useSavedCasesApi ? "Looking for saved cases…" : isAdk ? "Showing cases reviewed in this tab." : "Sample cases stay in this browser tab.";
+  historyList.replaceChildren();
+  historyNote.textContent = "Looking for saved cases…";
   historyDialog.showModal();
-  if (!useSavedCasesApi) return;
   try {
-    const saved = await listSavedCases();
+    const saved = await agent.listCases();
     if (!historyDialog.open || view !== historyView) return;
-    historyNote.textContent = saved
-      ? "Select a case to reopen its intake, conversation, and brief."
-      : "Showing cases reviewed in this tab. The service has no saved case history yet.";
-    renderHistory(saved ?? []);
+    historyNote.textContent = "Select a case to reopen its intake, conversation, and brief.";
+    renderHistory(saved);
   } catch (error) {
     if (!historyDialog.open || view !== historyView) return;
-    historyNote.textContent = "Showing cases reviewed in this tab.";
+    historyNote.textContent = "";
     setError("history-error", error instanceof Error ? error.message : "Couldn’t load saved cases.");
   }
 }
@@ -637,34 +590,5 @@ for (const tab of tabs.querySelectorAll("button")) {
     }
   });
 }
-for (const example of isAdk ? adkExamples : (isLive ? [] : examples)) {
-  const button = node("button", "example-option", example.label);
-  button.type = "button";
-  button.addEventListener("click", () => {
-    byId("example-picker").removeAttribute("open");
-    fillIntake(example.intake);
-    if (isAdk) {
-      clearCase();
-      block.focus();
-    } else {
-      void reviewCase(true);
-    }
-  });
-  byId("examples").append(button);
-}
-byId("example-picker").hidden = useSavedCasesApi;
-
-if (isLive) {
-  byId("workspace-mode").textContent = isAdk && !deployedAdk ? "ADK preview" : "Live agent";
-  byId("brief-status").textContent = "Draft for review";
-  clearCase();
-} else {
-  const saved = recentCases.latest();
-  if (saved) {
-    restoreCase(saved);
-  } else {
-    fillIntake(examples[0].intake);
-    void reviewCase();
-  }
-}
+clearCase();
 byId("workspace-startup").hidden = true;

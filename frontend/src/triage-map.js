@@ -152,6 +152,7 @@ export function createTriageMap(onSelect) {
   const caption = element("map-caption");
   const inspector = element("map-inspector");
   const stats = element("map-stats");
+  const neighborhoodLink = /** @type {HTMLAnchorElement} */ (element("neighborhood-map-link"));
   const showOpen = /** @type {HTMLInputElement} */ (element("map-open"));
   const showDecoys = /** @type {HTMLInputElement} */ (element("map-decoys"));
   const showTract = /** @type {HTMLInputElement} */ (element("map-tract"));
@@ -166,16 +167,39 @@ export function createTriageMap(onSelect) {
   let googleMap;
   /** @type {Awaited<ReturnType<typeof loadGoogleMaps>> | undefined} */
   let googleComponents;
-  let triedGoogle = false;
+  /** @type {URL | undefined} */
+  let neighborhoodUrl;
+  let loadedMapConfig = false;
 
   const visiblePins = () => records.filter((pin) => pin.location && (pin.kind === "decoy" ? showDecoys.checked : showOpen.checked));
   const tract = () => active?.tractGeoid && Object.hasOwn(tractShapes, active.tractGeoid) ? tractShapes[active.tractGeoid] : undefined;
-  const center = () => {
+  const caseLocation = () => {
     const address = active?.block ? blockLocation(active.block) : undefined;
-    return address ?? records.find((pin) => pin.kind !== "decoy" && pin.precision === "block")?.location ?? tract()?.center ??
-      records.find((pin) => pin.kind !== "decoy")?.location ?? cityCenter;
+    const openBlock = records.find(pin => pin.kind !== "decoy" && pin.precision === "block")?.location;
+    const block = address ?? openBlock;
+    if (block) return { point: block, label: "Approximate case block" };
+    const tractCenter = tract()?.center ?? records.find(pin => pin.kind !== "decoy")?.location;
+    if (tractCenter) return { point: tractCenter, label: "Approximate tract center" };
   };
+  const center = () => caseLocation()?.point ?? cityCenter;
   const selectedPin = () => records.find((pin) => pin.id === selected);
+
+  function renderNeighborhoodLink() {
+    neighborhoodLink.hidden = !active || !neighborhoodUrl;
+    if (neighborhoodLink.hidden || !neighborhoodUrl) {
+      neighborhoodLink.removeAttribute("href");
+      return;
+    }
+    const url = new URL(neighborhoodUrl);
+    const location = caseLocation();
+    if (location) {
+      url.searchParams.set("lat", String(location.point[0]));
+      url.searchParams.set("lon", String(location.point[1]));
+      url.searchParams.set("label", location.label);
+      url.searchParams.set("pins", "1");
+    }
+    neighborhoodLink.href = url.href;
+  }
 
   function renderInspector() {
     const pin = selectedPin();
@@ -348,13 +372,20 @@ export function createTriageMap(onSelect) {
     onSelect(id);
   }
 
-  async function enableGoogle() {
-    if (triedGoogle) return;
-    triedGoogle = true;
+  async function loadMapConfig() {
+    if (loadedMapConfig) return;
+    loadedMapConfig = true;
     try {
       const response = await fetch("/api/map-config", { signal: AbortSignal.timeout(4000) });
       if (!response.ok) return;
-      const { apiKey } = await response.json();
+      const { apiKey, neighborhoodMapUrl } = await response.json();
+      if (typeof neighborhoodMapUrl === "string" && URL.canParse(neighborhoodMapUrl)) {
+        const url = new URL(neighborhoodMapUrl);
+        if (url.protocol === "https:" && !url.username && !url.password) {
+          neighborhoodUrl = url;
+          renderNeighborhoodLink();
+        }
+      }
       if (typeof apiKey !== "string" || !apiKey) return;
       googleComponents = await loadGoogleMaps(apiKey);
       const target = selectedPin()?.location ?? center();
@@ -393,14 +424,16 @@ export function createTriageMap(onSelect) {
       if (!selectedPin()) selected = null;
       render();
       renderStats();
+      renderNeighborhoodLink();
       if (locationChanged) moveCamera(center(), center() === cityCenter ? 18000 : 1300);
-      void enableGoogle();
+      void loadMapConfig();
     },
     select,
     reset() {
       active = null;
       records = [];
       selected = null;
+      renderNeighborhoodLink();
       markers.replaceChildren();
       if (googleMap) googleMap.replaceChildren();
     },

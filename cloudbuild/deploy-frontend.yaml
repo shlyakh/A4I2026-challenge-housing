@@ -7,6 +7,7 @@ substitutions:
   _SERVICE_NAME: a4i-housing-frontend
   _FRONTEND_SA_NAME: a4i-housing-frontend
   _AGENT_SERVICE: a4i-housing-agent
+  _NEIGHBORHOOD_MAP_SERVICE: a4i-nyc-neighborhood-map
 
 options:
   logging: CLOUD_LOGGING_ONLY
@@ -26,6 +27,8 @@ steps:
           --region="${_REGION}" --format='value(status.url)' > /workspace/_agent_url
         test -s /workspace/_frontend_url
         test -s /workspace/_agent_url
+        gcloud run services describe "${_NEIGHBORHOOD_MAP_SERVICE}" --project="${PROJECT_ID}" \
+          --region="${_REGION}" --format='value(status.url)' > /workspace/_neighborhood_map_url 2>/dev/null || true
 
   - id: build-and-push-frontend
     name: gcr.io/cloud-builders/docker
@@ -48,6 +51,7 @@ steps:
       - -c
       - |
         AGENT_URL="$$(cat /workspace/_agent_url)"
+        MAP_URL="$$(cat /workspace/_neighborhood_map_url)"
         IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:${BUILD_ID}"
         gcloud run deploy "${_SERVICE_NAME}" \
           --project="${PROJECT_ID}" \
@@ -56,7 +60,7 @@ steps:
           --port=8080 \
           --timeout=240 \
           --service-account="${_FRONTEND_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com" \
-          --update-env-vars="AGENT_SERVICE_URL=$${AGENT_URL}"
+          --update-env-vars="AGENT_SERVICE_URL=$${AGENT_URL},A4I_MAP_BASE_URL=$${MAP_URL}"
 
   - id: smoke-test-live-frontend
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim

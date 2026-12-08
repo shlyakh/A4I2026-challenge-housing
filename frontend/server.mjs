@@ -66,7 +66,7 @@ function projectEvents(events) {
   });
 }
 
-export function createFrontendServer({ agentUrl, googleMapsApiKey, upstreamFetch = fetch }) {
+export function createFrontendServer({ agentUrl, googleMapsApiKey, neighborhoodMapUrl, upstreamFetch = fetch }) {
   const agent = new URL(agentUrl);
   const local = agent.protocol === "http:" && ["127.0.0.1", "localhost"].includes(agent.hostname);
   if ((!local && agent.protocol !== "https:") || agent.username || agent.password ||
@@ -104,7 +104,7 @@ export function createFrontendServer({ agentUrl, googleMapsApiKey, upstreamFetch
     if (!opening && !listing && !savedCase && !sending) {
       if (method === "GET" && path === "/api/map-config") {
         // This key is intended for browsers and must have website and API restrictions.
-        return sendJson(response, 200, { apiKey: googleMapsApiKey || null });
+        return sendJson(response, 200, { apiKey: googleMapsApiKey || null, neighborhoodMapUrl: neighborhoodMapUrl || null });
       }
       if (method === "GET" && path === "/healthz") return sendJson(response, 200, { status: "ok" });
       const contentType = path === "/" ? "text/html" : path === "/assets/app.css" ? "text/css" :
@@ -201,5 +201,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   createFrontendServer({
     agentUrl: process.env.AGENT_SERVICE_URL,
     googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY,
+    neighborhoodMapUrl: process.env.A4I_MAP_BASE_URL,
   }).listen(Number(process.env.PORT ?? 8080), "0.0.0.0");
 }

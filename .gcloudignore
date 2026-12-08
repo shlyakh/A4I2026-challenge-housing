@@ -1,0 +1,7 @@
+.gcloudignore
+.git
+.gitignore
+#!include:.gitignore
+frontend/node_modules/
+frontend/dist/
+frontend/.build-*/

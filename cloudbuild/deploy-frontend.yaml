@@ -1,0 +1,76 @@
+# Build the UI and proxy image, deploy it to Cloud Run, then verify the private ADK connection.
+# Run with the Terraform-managed Cloud Build deployer. See infra/README.md.
+
+substitutions:
+  _REGION: us-central1
+  _AR_REPO: a4i-housing
+  _SERVICE_NAME: a4i-housing-frontend
+  _FRONTEND_SA_NAME: a4i-housing-frontend
+  _AGENT_SERVICE: a4i-housing-agent
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: find-services
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        gcloud run services describe "${_SERVICE_NAME}" --project="${PROJECT_ID}" \
+          --region="${_REGION}" --format='value(status.url)' > /workspace/_frontend_url
+        gcloud run services describe "${_AGENT_SERVICE}" --project="${PROJECT_ID}" \
+          --region="${_REGION}" --format='value(status.url)' > /workspace/_agent_url
+        test -s /workspace/_frontend_url
+        test -s /workspace/_agent_url
+
+  - id: build-and-push-frontend
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:${BUILD_ID}"
+        docker build -t "$${IMAGE}" frontend/
+        docker push "$${IMAGE}"
+
+  - id: deploy-frontend-cloud-run
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        AGENT_URL="$$(cat /workspace/_agent_url)"
+        IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:${BUILD_ID}"
+        gcloud run deploy "${_SERVICE_NAME}" \
+          --project="${PROJECT_ID}" \
+          --region="${_REGION}" \
+          --image="$${IMAGE}" \
+          --port=8080 \
+          --timeout=240 \
+          --service-account="${_FRONTEND_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com" \
+          --update-env-vars="AGENT_SERVICE_URL=$${AGENT_URL}"
+
+  - id: smoke-test-live-frontend
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        SERVICE_URL="$$(cat /workspace/_frontend_url)"
+        TOKEN="$$(gcloud auth print-identity-token --audiences="$${SERVICE_URL}")"
+        curl -fsS --max-time 30 --retry 3 -o /dev/null \
+          -H "Authorization: Bearer $${TOKEN}" "$${SERVICE_URL}/"
+        curl -fsS --max-time 30 -o /dev/null \
+          -H "Authorization: Bearer $${TOKEN}" -H 'Content-Type: application/json' -d '{}' \
+          "$${SERVICE_URL}/apps/housing_navigator/users/preview-$$(echo '${BUILD_ID}' | tr -d '-')/sessions"
+        echo "Frontend load and private ADK session creation passed."

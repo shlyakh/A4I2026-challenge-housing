@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="description" content="Housing intake workspace for reviewing evidence and preparing tenant stabilization briefs.">
+    <title>Housing Navigator</title>
+    <link rel="stylesheet" href="./src/styles.css">
+    <script type="module" src="./src/main.js"></script>
+  </head>
+  <body class="bg-canvas text-ink">
+    <header class="topbar border-b border-divider bg-surface text-heading">
+      <div class="topbar-inner mx-auto flex max-w-[83rem] items-center justify-between gap-4">
+        <div class="brand flex items-center gap-3"><span class="brand-mark" aria-hidden="true"></span> Housing Navigator</div>
+        <div class="topbar-actions flex items-center">
+          <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Dark mode" aria-pressed="false">
+            <span class="theme-icon" aria-hidden="true"></span><span>Dark mode</span>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="shell mx-auto max-w-[83rem]">
+      <header class="page-header flex justify-between gap-4">
+        <div class="min-w-0">
+          <h1 id="workspace-title">New housing intake</h1>
+          <div class="page-context text-muted">
+            <span id="metro">Intake workspace</span>
+            <span id="brief-hearing" class="tag hearing" hidden></span>
+            <span id="brief-urgency" class="tag hearing" hidden></span>
+          </div>
+        </div>
+        <div class="page-actions flex flex-wrap items-center gap-2">
+          <button class="button secondary rounded-lg" id="recent-cases" type="button" aria-haspopup="dialog">Recent cases</button>
+          <button class="button primary new-intake rounded-lg" id="new-intake" type="button"><span aria-hidden="true">+</span> New intake</button>
+        </div>
+      </header>
+      <nav class="workspace-nav" aria-label="Jump to case section">
+        <a href="#intake-title">Intake</a>
+        <a href="#brief-title">Brief</a>
+        <a href="#chat-title">Conversation</a>
+      </nav>
+
+      <div class="workspace isolate grid">
+        <section class="panel intake-panel min-w-0" aria-labelledby="intake-title">
+          <header class="section-heading intake-heading flex items-center justify-between">
+            <h2 id="intake-title">Tenant intake</h2>
+            <button class="button secondary intake-toggle" id="toggle-intake" type="button" aria-controls="intake-form" aria-expanded="true" hidden>View intake</button>
+          </header>
+          <p class="intake-excerpt" id="intake-excerpt" hidden></p>
+          <form id="intake-form">
+            <div class="field-grid grid gap-3">
+              <label>Street block
+                <input name="block" id="block" required maxlength="120" aria-describedby="intake-note" placeholder="Street block and city">
+              </label>
+              <label>Hearing date <span class="optional">(optional)</span>
+                <input name="hearingDate" type="date" id="hearing-date">
+              </label>
+            </div>
+            <label>What happened?
+              <textarea name="description" rows="3" id="description" required maxlength="1200" placeholder="Describe the housing issue in your own words"></textarea>
+            </label>
+            <p class="field-note" id="intake-note">Use a street block. Omit names, unit numbers, and contact details.</p>
+            <p class="error" id="intake-error" role="alert" hidden></p>
+          </form>
+          <div class="form-actions flex flex-wrap items-center" id="intake-actions">
+            <button class="button primary" id="review-intake" type="submit" form="intake-form" disabled>Review case</button>
+          </div>
+          <p class="field-note" id="workspace-startup" role="status">Loading intake controls…</p>
+        </section>
+
+        <section class="panel brief-panel min-w-0 bg-surface" aria-labelledby="brief-title">
+          <header class="brief-heading flex justify-between">
+            <h2 id="brief-title" tabindex="-1">Tenant Stabilization Brief</h2>
+            <span id="brief-status" class="tag neutral" hidden>Draft for review</span>
+          </header>
+          <div id="brief-overview"></div>
+          <nav class="tab-bar" id="brief-sections" aria-label="Brief sections" hidden>
+            <button type="button" data-section="evidence" aria-pressed="true" aria-controls="brief-content">
+              Evidence <span class="count" id="evidence-count" aria-hidden="true"></span>
+            </button>
+            <button type="button" data-section="relief" aria-pressed="false" aria-controls="brief-content">
+              Relief &amp; rules <span class="count" id="relief-count" aria-hidden="true"></span>
+            </button>
+            <button type="button" data-section="memo" aria-pressed="false" aria-controls="brief-content">Review memo</button>
+          </nav>
+          <div class="citation-status" id="citation-status" role="status" hidden></div>
+          <div class="brief-content" id="brief-content" aria-live="polite"></div>
+        </section>
+
+        <section class="panel chat-panel min-w-0" aria-labelledby="chat-title">
+          <header class="section-heading">
+            <h2 id="chat-title">Case conversation</h2>
+          </header>
+          <div id="messages" class="messages" role="log" aria-label="Case conversation"></div>
+          <form id="chat-form">
+            <div class="suggestions" id="suggestions"></div>
+            <p class="error" id="chat-error" role="alert" hidden></p>
+            <div class="composer flex gap-2">
+              <input class="min-w-0 flex-1" id="question" aria-label="Follow-up question" maxlength="500" placeholder="Review a case to ask a question" required disabled>
+              <button class="button primary send-button" id="send-question" type="submit" disabled>Send</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </main>
+    <dialog class="history-dialog" id="case-history" aria-labelledby="history-title" aria-describedby="history-note">
+      <header class="history-heading">
+        <h2 id="history-title">Recent cases</h2>
+        <form method="dialog">
+          <button class="button secondary" type="submit" autofocus>Close</button>
+        </form>
+      </header>
+      <p class="history-note" id="history-note"></p>
+      <p class="error" id="history-error" role="alert" hidden></p>
+      <ul class="history-list" id="history-list"></ul>
+    </dialog>
+  </body>
+</html>

@@ -26,7 +26,7 @@
         <div class="min-w-0">
           <h1 id="workspace-title">New housing intake</h1>
           <div class="page-context text-muted">
-            <span id="metro">San Francisco, CA</span>
+            <span id="metro">Intake workspace</span>
             <span id="brief-hearing" class="tag hearing" hidden></span>
             <span id="brief-urgency" class="tag hearing" hidden></span>
           </div>
@@ -65,21 +65,22 @@
             <p class="error" id="intake-error" role="alert" hidden></p>
           </form>
           <div class="form-actions flex flex-wrap items-center" id="intake-actions">
-            <button class="button primary" id="review-intake" type="submit" form="intake-form">Review case</button>
-            <details class="example-picker">
+            <button class="button primary" id="review-intake" type="submit" form="intake-form" disabled>Review case</button>
+            <details class="example-picker" id="example-picker" hidden>
               <summary>Try an example</summary>
               <div class="example-menu" id="examples"></div>
             </details>
           </div>
+          <p class="field-note" id="workspace-startup" role="status">Loading intake controls…</p>
         </section>
 
         <section class="panel brief-panel min-w-0 bg-surface" aria-labelledby="brief-title">
           <header class="brief-heading flex justify-between">
             <h2 id="brief-title" tabindex="-1">Tenant Stabilization Brief</h2>
-            <span id="brief-status" class="tag neutral">Sample draft</span>
+            <span id="brief-status" class="tag neutral" hidden>Sample draft</span>
           </header>
           <div id="brief-overview"></div>
-          <nav class="tab-bar" id="brief-sections" aria-label="Brief sections">
+          <nav class="tab-bar" id="brief-sections" aria-label="Brief sections" hidden>
             <button type="button" data-section="evidence" aria-pressed="true" aria-controls="brief-content">
               Evidence <span class="count" id="evidence-count" aria-hidden="true"></span>
             </button>
@@ -101,8 +102,8 @@
             <div class="suggestions" id="suggestions"></div>
             <p class="error" id="chat-error" role="alert" hidden></p>
             <div class="composer flex gap-2">
-              <input class="min-w-0 flex-1" id="question" aria-label="Follow-up question" maxlength="500" placeholder="Ask about this case…" required>
-              <button class="button primary send-button" id="send-question" type="submit">Send</button>
+              <input class="min-w-0 flex-1" id="question" aria-label="Follow-up question" maxlength="500" placeholder="Review a case to ask a question" required disabled>
+              <button class="button primary send-button" id="send-question" type="submit" disabled>Send</button>
             </div>
           </form>
         </section>

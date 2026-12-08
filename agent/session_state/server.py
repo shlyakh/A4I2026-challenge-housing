@@ -268,6 +268,7 @@ def create_app(
     # Health & Readiness Probes (Unauthenticated for Cloud Run)
     # -----------------------------------------------------------------------
 
+    @api.get("/health")
     @api.get("/healthz")
     async def healthz() -> dict[str, Any]:
         return {

@@ -54,6 +54,22 @@ export const examples = [
   },
 ];
 
+export const adkExamples = [
+  {
+    label: "NYC · Peeling bathroom paint",
+    intake: {
+      block: "100 Block Avon Place, New York, NY",
+      hearingDate: "",
+      description: "The tenant reports peeling paint on the bathroom ceiling after a leak. They notified the landlord two weeks ago and have an eviction hearing coming up.",
+    },
+  },
+];
+
+export function newCaseId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 const sampleComplaints = [
   {
     id: "SAMPLE-311-1042",
@@ -149,7 +165,7 @@ export const mockAgent = {
   async review(intake) {
     await pause();
     const brief = createBrief(intake);
-    const sessionId = crypto.randomUUID();
+    const sessionId = newCaseId();
     /** @type {ReplyPart[]} */
     const replyParts = brief.complaints.length
       ? [

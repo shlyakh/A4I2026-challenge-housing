@@ -1,3 +1,5 @@
+import { newCaseId } from "./agent.js";
+
 const appName = "housing_navigator";
 const modes = new Set(["clarify", "triage_summary", "printable_legal_packet", "equity_audit"]);
 const urgencyLabels = new Map([["CRITICAL_72H", "Within 72 hours"], ["HIGH_14D", "Within 14 days"]]);
@@ -173,32 +175,34 @@ function mapTurn(sessionId, intake, events, previous) {
 
 /** @returns {IntakeAgent} */
 export function createAdkAgent() {
-  const userId = "preview-" + crypto.randomUUID();
+  /** @type {string | undefined} */
+  let userId;
   /** @type {Map<string, Intake>} */
   const intakes = new Map();
 
-  /** @param {string} sessionId @param {string} text @param {Intake} intake @param {AgentTurn} [previous] */
-  async function run(sessionId, text, intake, previous) {
+  /** @param {string} activeUserId @param {string} sessionId @param {string} text @param {Intake} intake @param {AgentTurn} [previous] */
+  async function run(activeUserId, sessionId, text, intake, previous) {
     const events = await post("/run", {
-      appName, userId, sessionId, newMessage: { role: "user", parts: [{ text }] },
+      appName, userId: activeUserId, sessionId, newMessage: { role: "user", parts: [{ text }] },
     });
     return mapTurn(sessionId, intake, events, previous);
   }
 
   return {
     async review(intake) {
+      userId ??= "preview-" + newCaseId();
       const session = await post("/apps/" + appName + "/users/" + userId + "/sessions", {});
       if (typeof session?.id !== "string" || !session.id) throw new Error("ADK did not return a session ID.");
       const message = "Street block: " + intake.block + "\nHearing date: " + (intake.hearingDate || "Unknown") +
         "\nTenant's account: " + intake.description;
-      const turn = await run(session.id, message, intake);
+      const turn = await run(userId, session.id, message, intake);
       intakes.set(turn.sessionId, intake);
       return turn;
     },
     followUp(current, question) {
       const intake = intakes.get(current.sessionId);
-      if (!intake) throw new Error("This ADK preview session has ended. Start a new intake.");
-      return run(current.sessionId, question, intake, current);
+      if (!userId || !intake) throw new Error("This ADK preview session has ended. Start a new intake.");
+      return run(userId, current.sessionId, question, intake, current);
     },
   };
 }

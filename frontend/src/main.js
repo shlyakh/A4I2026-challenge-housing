@@ -1,4 +1,4 @@
-import { examples, mockAgent } from "./agent.js";
+import { adkExamples, examples, mockAgent } from "./agent.js";
 import { createAdkAgent } from "./adk.js";
 import { liveAgent, listSavedCases, loadSavedCase } from "./api.js";
 import { createRecentCases } from "./history.js";
@@ -636,21 +636,26 @@ for (const tab of tabs.querySelectorAll("button")) {
     }
   });
 }
-for (const example of examples) {
+for (const example of isAdk ? adkExamples : (isLive ? [] : examples)) {
   const button = node("button", "example-option", example.label);
   button.type = "button";
   button.addEventListener("click", () => {
-    button.closest("details")?.removeAttribute("open");
+    byId("example-picker").removeAttribute("open");
     fillIntake(example.intake);
-    void reviewCase(true);
+    if (isAdk) {
+      clearCase();
+      block.focus();
+    } else {
+      void reviewCase(true);
+    }
   });
   byId("examples").append(button);
 }
+byId("example-picker").hidden = useSavedCasesApi;
 
 if (isLive) {
   byId("workspace-mode").textContent = isAdk ? "ADK preview" : "Live agent";
   byId("brief-status").textContent = "Draft for review";
-  byId("examples").closest("details")?.setAttribute("hidden", "");
   clearCase();
 } else {
   const saved = recentCases.latest();
@@ -661,3 +666,4 @@ if (isLive) {
     void reviewCase();
   }
 }
+byId("workspace-startup").hidden = true;

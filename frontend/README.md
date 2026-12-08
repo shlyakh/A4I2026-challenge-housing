@@ -18,7 +18,7 @@ Run from the repository root with Node.js and npm.
 
 ~~~bash
 cd frontend
-npm install
+npm ci
 npm run build
 python3 -m http.server 4174 --bind 127.0.0.1 --directory dist
 ~~~

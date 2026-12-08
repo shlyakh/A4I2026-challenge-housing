@@ -553,18 +553,49 @@ def _report_from_bigquery(lat: float, lon: float, radius_m: int, wider_radius_m:
     }
 
 
+def build_map_url(
+    lat: float,
+    lon: float,
+    coarsened_label: str = "",
+    nta2020: str | None = None,
+    radius_m: int = 120,
+    wider_radius_m: int = 400,
+    metric: str = "open_c",
+    show_311_pins: bool = True,
+) -> str:
+    """Build a PII-safe deep-link URL to the NYC neighborhood map focused on a chat address."""
+    base = os.environ.get("A4I_MAP_BASE_URL", "http://localhost:8080").rstrip("/")
+    safe_label = coarsen_user_address(coarsened_label) if coarsened_label else "Chat Location"
+    params = {
+        "lat": f"{float(lat):.6f}",
+        "lon": f"{float(lon):.6f}",
+        "label": safe_label,
+        "r1": str(int(radius_m)),
+        "r2": str(int(wider_radius_m)),
+        "metric": metric,
+        "pins": "1" if show_311_pins else "0",
+    }
+    if nta2020:
+        params["nta"] = nta2020
+    return f"{base}/?{urllib.parse.urlencode(params)}"
+
+
 def get_neighborhood_and_proximity_report(
     lat: float,
     lon: float,
     radius_m: int = 120,
     wider_radius_m: int = 400,
+    coarsened_label: str = "",
 ) -> dict[str, Any]:
-    """Return 2020 NTA neighborhood housing risk + same-block (120m) & 5-min walk (400m) proximity stats.
+    """Return 2020 NTA neighborhood housing risk + same-block (120m) & 5-min walk (400m) proximity stats, plus a clickable map_url.
 
     Aggregated at building / 100-block / NTA level: zero unit numbers, zero names, zero audit_* fields.
     """
     if _use_bigquery():
-        return _report_from_bigquery(lat, lon, radius_m, wider_radius_m)
+        report = _report_from_bigquery(lat, lon, radius_m, wider_radius_m)
+        nta_code = (report.get("neighborhood") or {}).get("nta2020")
+        report["map_url"] = build_map_url(lat, lon, coarsened_label, nta_code, radius_m, wider_radius_m)
+        return report
 
     idx = _load_local_index()
     nta_id = idx["find_nta"](float(lat), float(lon))
@@ -669,6 +700,7 @@ def get_neighborhood_and_proximity_report(
     return {
         "backend": "local_parquet",
         "query_point": {"latitude": lat, "longitude": lon, "radius_m": radius_m, "wider_radius_m": wider_radius_m},
+        "map_url": build_map_url(lat, lon, coarsened_label, nta_id, radius_m, wider_radius_m),
         "neighborhood": neighborhood,
         "same_block_proximity": b_r1,
         "wider_area_proximity": b_r2,

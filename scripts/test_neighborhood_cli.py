@@ -40,7 +40,11 @@ def main():
         sys.exit(1)
 
     report = get_neighborhood_and_proximity_report(
-        resolved["latitude"], resolved["longitude"], radius_m=args.radius, wider_radius_m=args.wider
+        resolved["latitude"],
+        resolved["longitude"],
+        radius_m=args.radius,
+        wider_radius_m=args.wider,
+        coarsened_label=resolved.get("coarsened_query", ""),
     )
     print("\n=== 2. NEIGHBORHOOD & PROXIMITY REPORT ===")
     print(json.dumps(report, indent=2))

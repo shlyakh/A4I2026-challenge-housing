@@ -78,9 +78,17 @@ class TestNeighborhoodSubagentTools(unittest.TestCase):
 
     def test_staten_island_report_has_live_hpd_buildings(self):
         si = resolve_nyc_address("St. George-New Brighton", borough="Staten Island")
-        report = get_neighborhood_and_proximity_report(si["latitude"], si["longitude"])
+        report = get_neighborhood_and_proximity_report(
+            si["latitude"], si["longitude"], coarsened_label="231 Echo Place Apt 4B, Bronx"
+        )
         self.assertEqual(report["neighborhood"]["borough"], "Staten Island")
         self.assertGreater(report["neighborhood"]["hpd_buildings_with_open_viols"], 0)
+        self.assertIn("map_url", report)
+        self.assertIn("pins=1", report["map_url"])
+        self.assertIn("r1=120", report["map_url"])
+        self.assertIn("r2=400", report["map_url"])
+        self.assertNotIn("4B", report["map_url"])
+        self.assertNotIn("231", report["map_url"])
 
 
 if __name__ == "__main__":

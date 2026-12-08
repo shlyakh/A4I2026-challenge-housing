@@ -207,8 +207,26 @@
       search: '',
       selectedId: null,
       show311: false,
+      chatPin: null, // { lat, lon, label, r1: 120, r2: 400 }
       vb: { x: 0, y: 0, w: W, h: H },
     };
+
+    function metersToSvgRadius(meters) {
+      // 1 deg latitude ≈ 111,320 m; SCALE is px per deg latitude
+      return (meters / 111320.0) * SCALE;
+    }
+
+    function zoomToPoint(lon, lat, spanW = 140) {
+      const [px, py] = proj(lon, lat);
+      const nw = Math.max(90, Math.min(W, spanW));
+      const nh = nw * (H / W);
+      state.vb = {
+        x: Math.max(0, Math.min(W - nw, px - nw / 2)),
+        y: Math.max(0, Math.min(H - nh, py - nh / 2)),
+        w: nw,
+        h: nh,
+      };
+    }
 
     const svg = document.getElementById('mapSvg');
     const tooltip = document.getElementById('tooltip');
@@ -313,6 +331,19 @@
           const [x, y] = proj(p[0], p[1]);
           html += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="var(--primary)" fill-opacity="0.88" stroke="var(--background)" stroke-width="0.9"><title>${p[2]} · ${p[3]}</title></circle>`;
         }
+        html += '</g>';
+      }
+      if (state.chatPin) {
+        const [cx, cy] = proj(state.chatPin.lon, state.chatPin.lat);
+        const r1 = Math.max(3.5, metersToSvgRadius(state.chatPin.r1 || 120));
+        const r2 = Math.max(8, metersToSvgRadius(state.chatPin.r2 || 400));
+        const lbl = (state.chatPin.label || 'Chat Address').replace(/[<>&"]/g, '');
+        html += '<g id="layerChatPin" pointer-events="none">';
+        html += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r2.toFixed(1)}" fill="#10b981" fill-opacity="0.10" stroke="#10b981" stroke-width="1.2" stroke-dasharray="4 3" />`;
+        html += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r1.toFixed(1)}" fill="#10b981" fill-opacity="0.22" stroke="#10b981" stroke-width="1.4" />`;
+        html += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4.8" fill="#10b981" stroke="#ffffff" stroke-width="1.6" />`;
+        html += `<rect x="${(cx + 8).toFixed(1)}" y="${(cy - 11).toFixed(1)}" rx="3" ry="3" width="${Math.min(220, lbl.length * 5.6 + 14).toFixed(0)}" height="18" fill="var(--card)" fill-opacity="0.94" stroke="#10b981" stroke-width="1" />`;
+        html += `<text x="${(cx + 14).toFixed(1)}" y="${(cy + 1).toFixed(1)}" font-size="9.5" font-weight="600" fill="var(--foreground)">${lbl}</text>`;
         html += '</g>';
       }
       svg.innerHTML = html;
@@ -429,13 +460,62 @@
       render();
     });
 
-    // Pre-select top Class C neighborhood on load
-    const topInit = DATA.ntas.sort((a, b) => b.m.open_c - a.m.open_c)[0];
-    if (topInit) {
-      state.selectedId = topInit.id;
-      renderDetail(topInit);
+    function applyFocusPayload(p) {
+      const byId = Object.fromEntries(DATA.ntas.map(n => [n.id, n]));
+      if (p.metric && METRICS[p.metric]) {
+        state.metric = p.metric;
+        document.getElementById('metricSelect').value = p.metric;
+      }
+      if (p.pins === true || p.pins === '1' || p.pins === 'true') {
+        state.show311 = true;
+        document.getElementById('toggle311').textContent = 'Hide 311 Pins (165)';
+      }
+      if (p.nta && byId[p.nta]) {
+        state.selectedId = p.nta;
+        renderDetail(byId[p.nta]);
+      }
+      const lat = parseFloat(p.lat), lon = parseFloat(p.lon);
+      if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
+        state.chatPin = {
+          lat,
+          lon,
+          label: p.label || 'Chat Address',
+          r1: parseInt(p.r1 || '120', 10) || 120,
+          r2: parseInt(p.r2 || '400', 10) || 400,
+        };
+        zoomToPoint(lon, lat, 130);
+      }
+      render();
     }
-    render();
+
+    // Support live updates from a parent chat UI via window.postMessage
+    window.addEventListener('message', ev => {
+      if (ev.data && ev.data.type === 'focus_address') {
+        applyFocusPayload(ev.data);
+      }
+    });
+
+    // Support direct deep-link URL params (?lat=...&lon=...&label=...&nta=...&r1=120&r2=400&pins=1)
+    const qs = new URLSearchParams(window.location.search);
+    if (qs.has('lat') && qs.has('lon')) {
+      applyFocusPayload({
+        lat: qs.get('lat'),
+        lon: qs.get('lon'),
+        label: qs.get('label') || 'Chat Address',
+        nta: qs.get('nta') || '',
+        r1: qs.get('r1') || '120',
+        r2: qs.get('r2') || '400',
+        metric: qs.get('metric') || '',
+        pins: qs.get('pins') || '1',
+      });
+    } else {
+      const topInit = DATA.ntas.sort((a, b) => b.m.open_c - a.m.open_c)[0];
+      if (topInit) {
+        state.selectedId = topInit.id;
+        renderDetail(topInit);
+      }
+      render();
+    }
   </script>
 </body>
 </html>

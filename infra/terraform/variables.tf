@@ -180,6 +180,12 @@ variable "firestore_concurrency_mode" {
   default     = "OPTIMISTIC"
 }
 
+variable "enable_firestore_rules" {
+  description = "Declaratively publish firestore/firestore.rules via Firebase Rules when Firestore is enabled."
+  type        = bool
+  default     = false
+}
+
 variable "enable_github_triggers" {
   description = "Provision path-filtered Cloud Build triggers connected to GitHub (requires linking the GitHub repo in Cloud Build first)."
   type        = bool

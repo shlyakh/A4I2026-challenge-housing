@@ -56,6 +56,7 @@ gcloud firestore indexes composite create \
   --field-config=field-path=clinic_id,order=ascending \
   --field-config=field-path=status,order=ascending \
   --field-config=field-path=priority,order=ascending \
+  --async \
   --quiet || echo "    (tasks COLLECTION_GROUP index already exists or is building.)"
 
 echo "==> 4/5 Enabling Firestore native TTL policies (24h idempotency keys, 30d Tier 1 sessions)..."
@@ -64,6 +65,7 @@ gcloud firestore fields ttls update expires_at \
   --database="${DATABASE_ID}" \
   --collection-group=idempotency \
   --enable-ttl \
+  --async \
   --quiet || echo "    (idempotency TTL already enabled or updating.)"
 
 gcloud firestore fields ttls update expires_at \
@@ -71,6 +73,7 @@ gcloud firestore fields ttls update expires_at \
   --database="${DATABASE_ID}" \
   --collection-group=sessions \
   --enable-ttl \
+  --async \
   --quiet || echo "    (sessions TTL already enabled or updating.)"
 
 echo "==> 5/5 Provisioning least-privilege service account '${SA_EMAIL}'..."

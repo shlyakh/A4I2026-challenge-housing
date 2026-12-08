@@ -1,4 +1,8 @@
-import { agent, examples } from "./agent.js";
+import { examples, mockAgent } from "./agent.js";
+import { liveAgent } from "./api.js";
+
+const isLive = new URLSearchParams(window.location.search).get("mode") === "live";
+const agent = isLive ? liveAgent : mockAgent;
 
 /** @typedef {import("./agent.js").AgentTurn} AgentTurn */
 /** @typedef {import("./agent.js").Brief} Brief */
@@ -45,6 +49,18 @@ function node(tag, className, content) {
   if (className) element.className = className;
   if (content) element.textContent = content;
   return element;
+}
+
+/** @param {string} label @param {string | undefined} url */
+function sourceLink(label, url) {
+  if (!url || !URL.canParse(url)) return null;
+  const parsed = new URL(url);
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  const link = node("a", "source-link", label);
+  link.href = parsed.href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
 }
 
 /** @param {string} date */
@@ -116,11 +132,13 @@ function renderEvidence(brief) {
         node("p", "record-meta", complaint.id + " · " + complaint.block),
         node("p", "record-detail", complaint.detail),
       );
+      const source = sourceLink("View source", complaint.sourceUrl);
+      if (source) card.append(source);
       section.append(card);
     }
   } else {
     const empty = node("div", "empty-evidence");
-    empty.append(node("strong", "", "No open match in this demo"), node("p", "", "The tenant’s report still needs review. See the memo for what to collect next."));
+    empty.append(node("strong", "", isLive ? "No open 311 match found" : "No open match in this demo"), node("p", "", "The tenant’s report still needs review. See the memo for what to collect next."));
     section.append(empty);
   }
   if (brief.excluded.length) {
@@ -143,10 +161,18 @@ function renderRelief(brief) {
     const card = node("article", "evidence-card");
     const cardTitle = node("div", "card-heading");
     cardTitle.append(node("h4", "", program.title), node("span", "tag " + (program.status === "Possible fit" ? "positive" : "warning"), program.status));
-    card.append(cardTitle, node("p", "record-detail", program.condition));
+    card.append(cardTitle);
+    if (program.agency) card.append(node("p", "record-meta", program.agency));
+    card.append(node("p", "record-detail", program.condition));
+    const application = sourceLink("View application", program.intakeUrl);
+    if (application) card.append(application);
     section.append(card);
   }
-  section.append(node("h3", "section-subtitle", "Housing rule"), node("p", "record-detail", brief.housingRule));
+  section.append(node("h3", "section-subtitle", "Housing rule"));
+  if (brief.housingRuleCitation) section.append(node("p", "record-meta", brief.housingRuleCitation));
+  section.append(node("p", "record-detail", brief.housingRule));
+  const rule = sourceLink("View housing rule", brief.housingRuleUrl);
+  if (rule) section.append(rule);
   return section;
 }
 
@@ -158,9 +184,11 @@ function renderMemo(brief) {
   section.append(
     node("h3", "", "Draft for attorney review"),
     node("p", "draft-memo", brief.memo),
-    node("h3", "section-subtitle", "What to collect next"),
-    nextSteps,
   );
+  if (brief.tractContext) {
+    section.append(node("h3", "section-subtitle", "Tract context"), node("p", "record-detail", brief.tractContext));
+  }
+  section.append(node("h3", "section-subtitle", "What to collect next"), nextSteps);
   return section;
 }
 
@@ -172,6 +200,7 @@ function renderBrief() {
   overview.hidden = !brief;
   const status = byId("brief-status");
   status.hidden = !brief;
+  byId("metro").textContent = brief?.metro ?? (isLive ? "Intake workspace" : "San Francisco, CA");
   if (!brief) {
     byId("brief-location").textContent = "Ready for an intake";
     const empty = node("div", "brief-empty");
@@ -296,5 +325,12 @@ for (const example of examples) {
   byId("examples").append(button);
 }
 
-fillIntake(examples[0].intake);
-void reviewCase();
+if (isLive) {
+  byId("workspace-mode").textContent = "Live agent";
+  byId("brief-status").textContent = "Draft for review";
+  byId("examples").closest("details")?.setAttribute("hidden", "");
+  clearCase();
+} else {
+  fillIntake(examples[0].intake);
+  void reviewCase();
+}

@@ -12,6 +12,38 @@ The preview runs with browser-native modules and CSS. For the integrated app, us
 
 ### Agent integration
 
-The JSDoc types in `src/agent.js` define a draft contract. `review(intake)` returns `{ sessionId, reply, brief }` and `followUp(sessionId, question)` continues that case. Confirm the contract with the agent lane, then replace the mock adapter with calls to the ADK-backed API. For live responses, include source identifiers and links, qualifying relief rules, and missing evidence in the brief. The UI should receive the case through the backend using the same origin as the frontend.
+The UI uses fixture responses by default. Serve the frontend and the API from the same origin and open `/?mode=live` to send requests to the backend. Live mode starts with an empty intake and surfaces API failures.
 
-AG-UI can carry streamed messages, tool activity, and synchronized brief state if the Python ADK backend exposes an AG-UI endpoint. Keep that integration inside the adapter so the intake and brief UI can stay independent of the transport.
+| Method and path | JSON request | Success response |
+| --- | --- | --- |
+| `POST /api/intakes` | `{ "block": "400 block of Demo Street", "hearingDate": "2026-12-14", "description": "The tenant reports no heat." }` | Create a session and return `{ sessionId, reply, brief }`. |
+| `POST /api/intakes/{sessionId}/messages` | `{ "question": "What evidence should I collect?" }` | Continue the same session and return `{ sessionId, reply, brief }`. |
+
+Both responses use the same shape. Return the latest full brief for follow-ups. This is a fixture example.
+
+~~~json
+{
+  "sessionId": "fixture-intake-1",
+  "reply": "Ask for written notices and any inspection records.",
+  "brief": {
+    "metro": "New York, NY",
+    "block": "400 block of Demo Street",
+    "hearingDate": "2026-12-14",
+    "summary": "No open block-level 311 match in this fixture.",
+    "complaints": [],
+    "excluded": [],
+    "relief": [],
+    "housingRule": "A housing rule citation is pending review.",
+    "nextSteps": ["Ask for written notices and inspection records."],
+    "memo": "The tenant reports no heat. Review the timeline and available evidence."
+  }
+}
+~~~
+
+- Use `YYYY-MM-DD` for the hearing date or `""` if it is unknown. Use empty arrays for completed lookups with zero results. Return a non-2xx response for a failed lookup.
+- `complaints` entries have `id`, `title`, `block`, and `detail`, with an optional `sourceUrl`. `excluded` entries have `id` and `reason`.
+- `relief` entries have `title`, `condition`, and `status` (`Possible fit` or `Needs evidence`). They can also include `agency` and `intakeUrl`.
+- A brief can include `housingRuleCitation`, `housingRuleUrl`, and `tractContext`. Label any modeled filing counts in `tractContext`.
+- Use the ADK session to preserve case context. The API owns session access and retention. Create a fixture implementation of the same contract to test the screen while BigQuery is being set up.
+
+The Python agent can keep using `adk web` for development. Add a small API layer that maps ADK tool results and the agent reply to the response above. Keep source IDs and source links from tool output and return the brief as structured JSON.

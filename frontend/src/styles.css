@@ -294,6 +294,7 @@ summary { cursor: pointer; }
 .card-heading { align-items: flex-start; }
 .record-meta { margin-top: 3px; font-size: 11px; font-weight: 630; color: var(--muted); }
 .record-detail { margin-top: 5px; font-size: 13px; line-height: 1.5; color: #45554b; }
+.source-link { display: inline-block; margin-top: 7px; color: var(--green); font-size: 13px; font-weight: 650; }
 .excluded { margin-top: 3px; padding: 10px 0 2px; color: var(--green-dark); font-size: 13px; font-weight: 650; }
 .excluded-list, .next-steps { margin: 8px 0 0; padding-inline-start: 20px; color: #3b4b40; font-size: 13px; line-height: 1.65; font-weight: 400; }
 .excluded-list li + li, .next-steps li + li { margin-top: 3px; }

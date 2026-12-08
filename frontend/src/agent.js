@@ -1,8 +1,9 @@
 /**
  * @typedef {{ block: string, hearingDate: string, description: string }} Intake
- * @typedef {{ id: string, title: string, block: string, detail: string }} Complaint
- * @typedef {{ title: string, condition: string, status: 'Possible fit' | 'Needs evidence' }} ReliefOption
+ * @typedef {{ id: string, title: string, block: string, detail: string, sourceUrl?: string }} Complaint
+ * @typedef {{ title: string, condition: string, status: 'Possible fit' | 'Needs evidence', agency?: string, intakeUrl?: string }} ReliefOption
  * @typedef {{
+ *   metro: string,
  *   block: string,
  *   hearingDate: string,
  *   summary: string,
@@ -10,6 +11,9 @@
  *   excluded: { id: string, reason: string }[],
  *   relief: ReliefOption[],
  *   housingRule: string,
+ *   housingRuleCitation?: string,
+ *   housingRuleUrl?: string,
+ *   tractContext?: string,
  *   nextSteps: string[],
  *   memo: string
  * }} Brief
@@ -72,6 +76,7 @@ function createBrief(intake) {
   ];
 
   return {
+    metro: "San Francisco, CA",
     block: intake.block.trim(),
     hearingDate: intake.hearingDate,
     summary,
@@ -122,7 +127,7 @@ const pause = () => new Promise((resolve) => setTimeout(resolve, 350));
 const sessions = new Map();
 
 /** @type {IntakeAgent} */
-export const agent = {
+export const mockAgent = {
   async review(intake) {
     await pause();
     const brief = createBrief(intake);

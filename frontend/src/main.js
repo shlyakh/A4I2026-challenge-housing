@@ -158,7 +158,7 @@ function updateControls() {
   newButton.disabled = pending !== null;
   historyButton.disabled = pending !== null;
   reviewButton.disabled = pending !== null;
-  reviewButton.textContent = pending === "review" ? "Reviewing…" : "Review case →";
+  reviewButton.textContent = pending === "review" ? "Reviewing…" : "Review case";
   for (const input of [block, hearingDate, description]) input.disabled = pending !== null;
   for (const button of document.querySelectorAll("#examples button")) {
     /** @type {HTMLButtonElement} */ (button).disabled = pending !== null;
@@ -186,12 +186,7 @@ function updateControls() {
 /** @param {Brief} brief */
 function renderEvidence(brief) {
   const section = node("section", "brief-section");
-  const title = node("div", "content-heading");
-  title.append(
-    node("h3", "", "Open residential complaints"),
-    node("span", "count", String(brief.complaints.length)),
-  );
-  section.append(title);
+  section.append(node("h3", "", "Open residential complaints"));
   if (brief.complaints.length) {
     for (const complaint of brief.complaints) {
       const card = node("article", "evidence-card");
@@ -331,6 +326,10 @@ function renderBrief() {
   overview.hidden = !brief;
   const status = byId("brief-status");
   status.hidden = !brief;
+  const hearing = brief ? dateLabel(brief.hearingDate) : "";
+  const hearingTag = byId("brief-hearing");
+  hearingTag.hidden = !hearing;
+  hearingTag.textContent = hearing ? "Hearing " + hearing : "";
   byId("metro").textContent = brief?.metro ?? (isLive ? "Intake workspace" : "San Francisco, CA");
   if (!brief) {
     citationStatus.hidden = true;
@@ -344,10 +343,13 @@ function renderBrief() {
     briefContent.replaceChildren(empty);
     return;
   }
-  const hearing = dateLabel(brief.hearingDate);
-  byId("brief-location").textContent = brief.block + (hearing ? " · Hearing " + hearing : "");
+  byId("brief-location").textContent = brief.block;
+  byId("evidence-count").textContent = String(brief.complaints.length);
+  byId("relief-count").textContent = String(brief.relief.length);
   const summary = node("div", "brief-summary");
-  summary.append(node("h3", "", "Case summary"), node("p", "", brief.summary));
+  const narrative = node("div", "case-summary");
+  narrative.append(node("h3", "", "Case summary"), node("p", "", brief.summary));
+  summary.append(narrative);
   const nextStep = brief.nextSteps[0];
   if (nextStep) {
     const action = node("div", "next-action");

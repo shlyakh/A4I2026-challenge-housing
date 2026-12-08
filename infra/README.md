@@ -52,6 +52,8 @@ gcloud builds submit --config=cloudbuild/infra-apply.yaml \
 
 Use the same frontend setting for later applies. For direct Terraform runs, set `enable_frontend_service = true` in the project’s `terraform.tfvars`.
 
+To preserve an existing dataset for another metro, load NYC into a separate dataset. Set `agent_dataset_id` to that dataset in the project's Terraform variables and grant the agent runtime identity BigQuery Data Viewer on it. Set `_DATASET` to the same name for manual data and agent builds.
+
 ### 3. Load NYC Data & Materialize BigQuery Vector Embeddings
 
 ```bash
@@ -76,4 +78,4 @@ gcloud run services proxy a4i-housing-frontend --region us-central1 --port 8081
 
 Choose **Try an example**, submit the fictional NYC intake, and verify that the reply includes BigQuery evidence. Ask a follow-up in the same case. The pipeline’s smoke test verifies routing and session creation. The rehearsal exercises Gemini and BigQuery.
 
-ADK case conversations live in memory on the agent instance. An agent restart clears those sessions. Provisioning optional Firestore does not connect it to ADK.
+Set `enable_firestore = true` to store ADK case conversations in Firestore. The agent uses the shared Firestore session adapter, and the frontend's protected browser cookie scopes case history. Firestore retains sessions and their events for up to 30 days before TTL cleanup. Shared clinic tasks use the separate collaboration backend.

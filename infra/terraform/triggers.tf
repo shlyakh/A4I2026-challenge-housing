@@ -97,6 +97,7 @@ resource "google_cloudbuild_trigger" "deploy_agent_main" {
     _GEMINI_MODEL    = var.gemini_model
     _AR_REPO         = var.artifact_registry_repo
     _SERVICE_NAME    = var.agent_service_name
+    _DATASET         = coalesce(var.agent_dataset_id, var.bq_dataset_id)
     _METRO_AREA      = var.metro_area
     _MIN_INSTANCES   = tostring(var.agent_min_instances)
     _MAX_INSTANCES   = tostring(var.agent_max_instances)

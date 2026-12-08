@@ -104,7 +104,7 @@ p { overflow-wrap: anywhere; }
   clip-path: polygon(0 39%, 50% 0, 100% 39%, 100% 100%, 66% 100%, 66% 60%, 34% 60%, 34% 100%, 0 100%);
 }
 
-.topbar-actions, .workspace-label, .theme-toggle {
+.topbar-actions, .theme-toggle {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -113,8 +113,6 @@ p { overflow-wrap: anywhere; }
 }
 
 .topbar-actions { gap: 14px; }
-.workspace-label { color: var(--muted); }
-.status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-text); }
 .theme-toggle {
   min-height: 34px;
   border: 1px solid var(--line);
@@ -310,32 +308,6 @@ input:disabled, textarea:disabled { color: var(--muted); }
 .history-item strong { font-size: 14px; }
 .history-item span { color: var(--muted); font-size: 12px; }
 
-.example-picker { position: relative; font-size: 13px; font-weight: 650; color: var(--accent-text); }
-summary { cursor: pointer; }
-.example-picker summary { padding: 5px 2px; }
-.example-menu {
-  position: absolute;
-  z-index: 1;
-  top: calc(100% + 6px);
-  left: 0;
-  display: grid;
-  width: max-content;
-  max-width: min(230px, calc(100vw - 42px));
-  padding: 5px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  box-shadow: 0 6px 22px var(--shadow);
-}
-.example-option {
-  padding: 8px;
-  border: 0;
-  border-radius: 5px;
-  background: var(--paper);
-  text-align: left;
-  color: var(--ink);
-}
-.example-option:hover { background: var(--accent-wash); }
 .error { margin-top: 8px; font-size: 13px; color: var(--error); }
 
 .messages { max-height: 24rem; overflow-y: auto; padding: 0 1px; display: grid; gap: 8px; }
@@ -513,12 +485,9 @@ summary { cursor: pointer; }
   .topbar-inner, .shell { padding-inline: 13px; }
   .page-header { align-items: flex-start; flex-direction: column; gap: 10px; }
   .brand { font-size: 15px; }
-  .workspace-label { font-size: 11px; }
   .topbar-actions { gap: 8px; }
   .theme-toggle { justify-content: center; width: 34px; padding: 6px; }
   .theme-toggle span:last-child { display: none; }
   .field-grid { grid-template-columns: 1fr; }
   .tab-bar { gap: 9px; }
-  .example-menu { left: auto; right: 0; }
-  #review-intake[hidden] + .example-picker .example-menu { left: 0; right: auto; }
 }

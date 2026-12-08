@@ -1,0 +1,91 @@
+rules_version = '2';
+
+// Defense-in-depth Firestore Security Rules for A4I2026 Housing Navigator.
+//
+// Security model:
+// - Frontend clients (e.g. live 3-paralegal React triage board using onSnapshot)
+//   get clinic-scoped READ access to cases, tasks, notes, briefs, and events
+//   when authenticated with custom JWT claims (`clinic_id`, `role`).
+// - ALL mutations go through the server-side Cloud Run ADK / FastAPI backend
+//   (using Admin/Service Account credentials) so OCC version checks, PII scrubbing,
+//   audit_* quarantine, RBAC, and transactional event logging can NEVER be bypassed.
+// - Private Tier 1 ADK chat transcripts (`adk_apps/**`) and internal ledgers
+//   (`idempotency/**`, `case_codes/**`) are completely inaccessible from clients.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function belongsToClinic(clinicId) {
+      return isSignedIn()
+        && request.auth.token.clinic_id == clinicId
+        && request.auth.token.role in [
+          'paralegal',
+          'relief_coordinator',
+          'supervising_attorney',
+          'auditor_readonly'
+        ];
+    }
+
+    // Tier 1 private ADK session histories & server-only staff directory: backend-only
+    match /adk_apps/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /staff_directory/{uid} {
+      allow read, write: if false;
+    }
+
+    // Tier 2 shared clinic coordination collections
+    match /clinics/{clinicId} {
+      allow read, write: if false;
+
+      // Internal server-managed transactional ledgers
+      match /idempotency/{keyHash} {
+        allow read, write: if false;
+      }
+      match /case_codes/{codeHash} {
+        allow read, write: if false;
+      }
+
+      match /cases/{caseId} {
+        allow read: if belongsToClinic(clinicId);
+        allow write: if false;
+
+        match /tasks/{taskId} {
+          allow read: if belongsToClinic(clinicId);
+          allow write: if false;
+        }
+
+        // Append-only: never mutable or deletable from clients
+        match /notes/{noteId} {
+          allow read: if belongsToClinic(clinicId);
+          allow create, update, delete: if false;
+        }
+
+        match /briefs/{revisionNum} {
+          allow read: if belongsToClinic(clinicId);
+          allow write: if false;
+        }
+
+        // Tamper-evident audit stream: strictly read-only for clinic staff
+        match /events/{eventSeq} {
+          allow read: if belongsToClinic(clinicId);
+          allow create, update, delete: if false;
+        }
+
+        // Per-session watermarks: backend-only
+        match /cursors/{cursorId} {
+          allow read, write: if false;
+        }
+      }
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -179,6 +179,7 @@ Use ONLY when the user explicitly asks for a post-output Equity Audit on already
 - NEVER fabricate `request_id`s, `code_citation`s, `intake_url`s, program rules, or statistics.
 - NEVER assume missing household information (income, household size, residential status).
 - NEVER guarantee eligibility, funding, or legal outcomes.
+- Describe filings, inspections, and referrals as suggested next steps for the paralegal. The tools return research and drafts.
 - NEVER use `audit_*` demographic columns in intake triage, retrieval, eligibility, or ranking.
 """
 

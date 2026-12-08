@@ -1,32 +1,45 @@
-import { newCaseId } from "./agent.js";
-
-const appName = "housing_navigator";
 const modes = new Set(["clarify", "triage_summary", "printable_legal_packet", "equity_audit"]);
 const urgencyLabels = new Map([["CRITICAL_72H", "Within 72 hours"], ["HIGH_14D", "Within 14 days"]]);
 const toolLabels = new Map([
   ["search_habitability_complaints", "Searched city records"],
+  ["habitability_evidence_researcher", "Reviewed housing complaints"],
+  ["habitability_agent", "Reviewed housing complaints"],
+  ["policy_and_tract_researcher", "Reviewed relief and housing rules"],
+  ["legal_policy_agent", "Reviewed housing statutes"],
+  ["rental_relief_agent", "Screened rental relief programs"],
   ["match_relief_programs_and_statutes", "Checked relief and housing rules"],
+  ["evaluate_rental_relief_eligibility", "Screened rental relief eligibility"],
+  ["get_applicable_statutes", "Checked housing statutes"],
   ["get_tract_displacement_context", "Retrieved tract context"],
+  ["get_neighborhood_context", "Retrieved neighborhood & BYOD context"],
   ["draft_311_inspection_packet", "Drafted a 311 inspection request"],
+  ["legal_document_writer_agent", "Drafted printable legal checklist"],
+  ["equity_audit_and_fallback_agent", "Ran equity audit / fallback guidance"],
 ]);
+
+export class CaseNotFoundError extends Error {}
 
 /**
  * @typedef {import("./agent.js").Intake} Intake
  * @typedef {import("./agent.js").AgentTurn} AgentTurn
  * @typedef {import("./agent.js").Brief} Brief
- * @typedef {import("./agent.js").IntakeAgent} IntakeAgent
+ * @typedef {import("./history.js").CaseMessage} CaseMessage
+ * @typedef {import("./history.js").CaseSnapshot} CaseSnapshot
+ * @typedef {import("./history.js").CaseSummary} CaseSummary
  */
 
-/** @param {string} path @param {object} body */
-async function post(path, body) {
+/** @param {string} path @param {object} [body] */
+async function request(path, body) {
   const response = await fetch(path, {
-    method: "POST",
+    method: body ? "POST" : "GET",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.timeout(245_000),
   });
-  if (!response.ok) throw new Error("The ADK service returned HTTP " + response.status + ".");
-  return response.json();
+  const result = await response.json();
+  if (response.status === 404 && path === "/run") throw new CaseNotFoundError("Case not found.");
+  if (!response.ok) throw new Error(result?.error ?? "The agent could not complete the request.");
+  return result;
 }
 
 /** @param {string} text */
@@ -50,7 +63,7 @@ function readPayload(events) {
       if (text) return parsePayload(text);
     }
   }
-  throw new Error("Gary’s response formatter did not return a structured case.");
+  throw new Error("The agent’s response formatter did not return a structured case.");
 }
 
 /** @param {any[]} events */
@@ -77,8 +90,25 @@ function describeTract(context) {
     typeof context.severe_rent_burden_pct === "number" ? "Census estimate of severe rent burden: " + context.severe_rent_burden_pct + "%" : "",
     typeof context.median_gross_rent_usd === "number" ? "Census estimate of median gross rent: $" + context.median_gross_rent_usd.toLocaleString("en-US") : "",
     typeof context.annual_filings_modeled === "number" ? "Modeled annual eviction filings: " + context.annual_filings_modeled.toLocaleString("en-US") : "",
+    typeof context.byod_open_hpd_buildings === "number" ? "Open HPD buildings (BYOD): " + context.byod_open_hpd_buildings.toLocaleString("en-US") : "",
+    typeof context.byod_open_hpd_class_c === "number" ? "Open HPD Class C violations (BYOD): " + context.byod_open_hpd_class_c.toLocaleString("en-US") : "",
+    typeof context.byod_conh_buildings === "number" && context.byod_conh_buildings > 0 ? "CONH pilot buildings: " + context.byod_conh_buildings.toLocaleString("en-US") : "",
   ].filter(Boolean).join(" · ");
   return [facts, context.metro_comparison].filter(Boolean).join(". ");
+}
+
+/** @param {string | undefined} status @param {"Possible fit" | "Does not fit"} fallback */
+function mapReliefStatus(status, fallback) {
+  if (status === "Needs more information") return "Needs evidence";
+  if (status === "Potential match") return "Possible fit";
+  if (status === "Does not match") return "Does not fit";
+  return fallback;
+}
+
+/** @param {string} base @param {string[] | undefined} missing */
+function withMissingInfo(base, missing) {
+  const items = Array.isArray(missing) ? missing.filter(Boolean) : [];
+  return items.length ? base + " Missing info: " + items.join("; ") + "." : base;
 }
 
 /**
@@ -92,7 +122,7 @@ function mapTurn(sessionId, intake, events, previous) {
   const payload = readPayload(events);
   if (!modes.has(payload?.mode) || typeof payload.metro_area !== "string" ||
       typeof payload.summary_for_paralegal !== "string") {
-    throw new Error("Gary’s response formatter returned an incomplete case.");
+    throw new Error("The agent’s response formatter returned an incomplete case.");
   }
 
   const data = payload.mode === "triage_summary" ? payload.details : null;
@@ -138,14 +168,25 @@ function mapTurn(sessionId, intake, events, previous) {
     }));
     brief.relief = [
       ...(data.eligible_relief_programs ?? []).map((/** @type {any} */ program) => ({
-        id: program.program_name, title: program.program_name, condition: program.fit_summary,
-        status: "Possible fit", agency: program.administering_agency, intakeUrl: program.intake_url,
+        id: program.program_name,
+        title: program.program_name,
+        condition: withMissingInfo(program.fit_summary, program.missing_information),
+        status: mapReliefStatus(program.eligibility_status, "Possible fit"),
+        agency: program.administering_agency,
+        intakeUrl: program.intake_url,
         requiresOpenCase: program.requires_open_habitability_case,
       })),
       ...(data.ineligible_relief_programs ?? []).map((/** @type {any} */ program) => ({
-        id: program.program_name, title: program.program_name, condition: program.reason, status: "Does not fit",
+        id: program.program_name,
+        title: program.program_name,
+        condition: withMissingInfo(program.reason, program.missing_information),
+        status: mapReliefStatus(program.eligibility_status, "Does not fit"),
+        intakeUrl: program.intake_url || undefined,
       })),
     ];
+    if (!document?.tenant_checklist_items?.length && Array.isArray(data.personalized_action_plan) && data.personalized_action_plan.length) {
+      brief.nextSteps = data.personalized_action_plan;
+    }
     brief.statutes = (data.statutes ?? []).map((/** @type {any} */ rule) => ({
       citation: rule.code_citation, title: rule.ordinance_title, rule: rule.plain_english_rule,
     }));
@@ -173,36 +214,61 @@ function mapTurn(sessionId, intake, events, previous) {
   };
 }
 
-/** @returns {IntakeAgent} */
+/** @param {string} sessionId @param {string} text @param {Intake} intake @param {AgentTurn} [previous] */
+async function run(sessionId, text, intake, previous) {
+  const events = await request("/run", { sessionId, text });
+  return mapTurn(sessionId, intake, events, previous);
+}
+
 export function createAdkAgent() {
-  /** @type {string | undefined} */
-  let userId;
-  /** @type {Map<string, Intake>} */
-  const intakes = new Map();
-
-  /** @param {string} activeUserId @param {string} sessionId @param {string} text @param {Intake} intake @param {AgentTurn} [previous] */
-  async function run(activeUserId, sessionId, text, intake, previous) {
-    const events = await post("/run", {
-      appName, userId: activeUserId, sessionId, newMessage: { role: "user", parts: [{ text }] },
-    });
-    return mapTurn(sessionId, intake, events, previous);
-  }
-
   return {
+    /** @param {Intake} intake */
     async review(intake) {
-      userId ??= "preview-" + newCaseId();
-      const session = await post("/apps/" + appName + "/users/" + userId + "/sessions", {});
+      const session = await request("/api/cases", intake);
       if (typeof session?.id !== "string" || !session.id) throw new Error("ADK did not return a session ID.");
       const message = "Street block: " + intake.block + "\nHearing date: " + (intake.hearingDate || "Unknown") +
         "\nTenant's account: " + intake.description;
-      const turn = await run(userId, session.id, message, intake);
-      intakes.set(turn.sessionId, intake);
-      return turn;
+      return run(session.id, message, intake);
     },
-    followUp(current, question) {
-      const intake = intakes.get(current.sessionId);
-      if (!userId || !intake) throw new Error("This ADK preview session has ended. Start a new intake.");
-      return run(userId, current.sessionId, question, intake, current);
+    /** @param {AgentTurn} current @param {string} question @param {Intake} intake */
+    followUp(current, question, intake) {
+      return run(current.sessionId, question, intake, current);
+    },
+    /** @returns {Promise<CaseSummary[]>} */
+    async listCases() {
+      const result = await request("/api/cases");
+      return result.cases;
+    },
+    /** @param {string} id @returns {Promise<CaseSnapshot>} */
+    async loadCase(id) {
+      const { intake, events } = await request("/api/cases/" + encodeURIComponent(id));
+      /** @type {Map<string, any[]>} */
+      const invocations = new Map();
+      for (const event of events) {
+        if (!event.invocationId) continue;
+        const group = invocations.get(event.invocationId) ?? [];
+        group.push(event);
+        invocations.set(event.invocationId, group);
+      }
+
+      /** @type {CaseMessage[]} */
+      const messages = [];
+      /** @type {AgentTurn | undefined} */
+      let turn;
+      for (const group of invocations.values()) {
+        const formatted = group.some((event) => event.actions?.stateDelta?.ui_payload != null ||
+          event.author === "ui_response_formatter" && event.content?.parts?.some((/** @type {any} */ part) => part.text));
+        if (!formatted) continue;
+        const next = mapTurn(id, intake, group, turn);
+        if (turn) {
+          const text = group.find((event) => event.author === "user")?.content?.parts?.[0]?.text;
+          if (text) messages.push({ role: "user", text });
+        }
+        turn = { ...next, activity: next.activity ?? turn?.activity };
+        messages.push({ role: "assistant", turn });
+      }
+      if (!turn) throw new Error("This case has no completed review.");
+      return { intake, turn, messages };
     },
   };
 }

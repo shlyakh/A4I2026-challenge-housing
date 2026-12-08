@@ -78,8 +78,8 @@ def search_habitability_complaints(
     `a4i_housing.complaints_embedded`, then separates eligible open residential
     habitability cases (`property_type = 'Residential' AND closed_date IS NULL`)
     from excluded near-miss records (including Commercial, Closed - Abated, and
-    Closed - No Violation `DECOY-*` traps) so the coordinator can see both what
-    qualified and why decoys were rejected.
+    Closed - No Violation `DECOY-*` traps). When a block is supplied, add matching
+    block records to the candidates and count only that block as corroboration.
 
     Args:
         crisis_narrative: Plain-language description of the tenant's reported
@@ -96,7 +96,7 @@ def search_habitability_complaints(
     Returns:
         A dictionary containing eligible open residential matches, excluded
         near-miss candidates with explicit rejection reasons, and a
-        `has_open_habitability_evidence` flag for relief eligibility routing.
+    `has_open_habitability_evidence` flag for relief eligibility routing.
     """
     narrative = crisis_narrative.strip()
     if not narrative:
@@ -105,7 +105,7 @@ def search_habitability_complaints(
     client, cfg = _client_and_cfg()
     k = max(10, min(int(top_k), 30))
     target_geoid = _normalize_geoid(census_tract_geoid)
-    block_needle = block_hint.strip().lower()
+    block_needle = re.sub(r"\bblock of\b", "block", " ".join(block_hint.lower().split()))
 
     vertex_conn = _validate_literal(
         cfg.vertex_connection, _SAFE_CONN_RE, "A4I_VERTEX_CONNECTION"
@@ -115,6 +115,33 @@ def search_habitability_complaints(
     )
 
     sql = f"""
+    WITH query_embedding AS (
+      SELECT AI.EMBED(
+        @crisis_narrative,
+        connection_id => '{vertex_conn}',
+        endpoint => '{embedding_model}'
+      ).result AS query_vec
+    ),
+    semantic_candidates AS (
+      SELECT base, distance
+      FROM VECTOR_SEARCH(
+        TABLE `{cfg.fq_dataset}.complaints_embedded`,
+        'embedding',
+        (SELECT query_vec FROM query_embedding),
+        query_column_to_search => 'query_vec',
+        top_k => {k},
+        distance_type => 'COSINE',
+        options => '{{"use_brute_force":true}}'
+      )
+    ),
+    block_candidates AS (
+      SELECT b AS base, ML.DISTANCE(b.embedding, query_vec, 'COSINE') AS distance
+      FROM `{cfg.fq_dataset}.complaints_embedded` AS b
+      CROSS JOIN query_embedding
+      WHERE @block_needle != ''
+        AND STRPOS(REPLACE(LOWER(b.block_address), 'block of ', 'block '), @block_needle) > 0
+        AND query_vec IS NOT NULL
+    )
     SELECT
       base.request_id,
       base.metro_area,
@@ -127,26 +154,19 @@ def search_habitability_complaints(
       base.complaint_narrative,
       ROUND(distance, 4) AS cosine_distance,
       ROUND(1.0 - distance, 4) AS cosine_similarity
-    FROM VECTOR_SEARCH(
-      TABLE `{cfg.fq_dataset}.complaints_embedded`,
-      'embedding',
-      (
-        SELECT AI.EMBED(
-          @crisis_narrative,
-          connection_id => '{vertex_conn}',
-          endpoint => '{embedding_model}'
-        ).result AS query_vec
-      ),
-      query_column_to_search => 'query_vec',
-      top_k => {k},
-      options => '{{"use_brute_force":true}}'
+    FROM (
+      SELECT * FROM semantic_candidates
+      UNION ALL
+      SELECT * FROM block_candidates
     )
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY base.request_id ORDER BY distance) = 1
     ORDER BY distance ASC
     """
 
     job_config = bigquery.QueryJobConfig(
         query_parameters=[
             bigquery.ScalarQueryParameter("crisis_narrative", "STRING", narrative),
+            bigquery.ScalarQueryParameter("block_needle", "STRING", block_needle),
         ]
     )
 
@@ -166,7 +186,7 @@ def search_habitability_complaints(
     excluded: list[dict[str, Any]] = []
 
     for row in rows:
-        block_addr = (row.get("block_address") or "").lower()
+        block_addr = re.sub(r"\bblock of\b", "block", (row.get("block_address") or "").lower())
         row["matches_target_tract"] = bool(
             target_geoid and row.get("census_tract_geoid") == target_geoid
         )
@@ -174,11 +194,11 @@ def search_habitability_complaints(
         row["is_planted_decoy"] = str(row.get("request_id") or "").startswith("DECOY-")
 
         reason = _classify_exclusion_reason(row)
-        if reason is None:
-            eligible.append(row)
-        else:
+        if reason is not None:
             row["exclusion_reason"] = reason
             excluded.append(row)
+        elif not block_needle or row["matches_block_hint"]:
+            eligible.append(row)
 
     # Prioritize exact tract or block-hint matches first while keeping cosine order within tiers.
     eligible.sort(

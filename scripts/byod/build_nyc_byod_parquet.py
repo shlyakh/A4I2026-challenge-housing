@@ -217,7 +217,7 @@ def build_hpd_open_bldg(bbox: dict[str, float]) -> dict:
 
     bbox_where = (
         "violationstatus = 'Open' "
-        "AND boroid IN ('1','2','3','4') "
+        "AND boroid IN ('1','2','3','4','5') "
         "AND latitude IS NOT NULL AND longitude IS NOT NULL"
     )
 
@@ -447,7 +447,7 @@ def build_pluto_residential(bbox: dict[str, float]) -> dict:
         "latitude", "longitude",
     ]
     where_clause = (
-        "unitsres >= 3 AND borocode IN ('1','2','3','4') "
+        "unitsres >= 3 AND borocode IN ('1','2','3','4','5') "
         "AND latitude IS NOT NULL AND longitude IS NOT NULL"
     )
     cnt = soda_count(ds_id, where_clause)

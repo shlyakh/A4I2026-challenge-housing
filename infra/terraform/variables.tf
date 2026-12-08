@@ -45,6 +45,12 @@ variable "bq_dataset_id" {
   default     = "a4i_housing"
 }
 
+variable "agent_dataset_id" {
+  description = "Existing BigQuery dataset for agent retrieval. Defaults to the dataset provisioned here."
+  type        = string
+  default     = null
+}
+
 variable "bq_connection_id" {
   description = "BigQuery CLOUD_RESOURCE connection ID for Vertex AI AI.EMBED calls."
   type        = string
@@ -166,6 +172,12 @@ variable "firestore_location" {
   description = "Firestore database location (multi-region 'nam5' or regional like 'us-central1')."
   type        = string
   default     = "nam5"
+}
+
+variable "firestore_concurrency_mode" {
+  description = "Transaction concurrency mode. Match the existing mode when importing a database."
+  type        = string
+  default     = "OPTIMISTIC"
 }
 
 variable "enable_github_triggers" {

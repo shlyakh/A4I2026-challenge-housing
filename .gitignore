@@ -5,6 +5,7 @@ __pycache__/
 venv/
 env/
 *.egg-info/
+.adk/
 
 # Notebooks
 .ipynb_checkpoints/

@@ -53,7 +53,7 @@ resource "google_cloud_run_v2_service" "agent" {
       }
       env {
         name  = "A4I_DATASET"
-        value = google_bigquery_dataset.housing.dataset_id
+        value = coalesce(var.agent_dataset_id, google_bigquery_dataset.housing.dataset_id)
       }
       env {
         name  = "A4I_LOCATION"
@@ -82,6 +82,14 @@ resource "google_cloud_run_v2_service" "agent" {
       env {
         name  = "BIGQUERY_MCP_URL"
         value = var.bigquery_mcp_url
+      }
+
+      dynamic "env" {
+        for_each = google_firestore_database.default
+        content {
+          name  = "ADK_SESSION_SERVICE_URI"
+          value = "firestore://${env.value.name}"
+        }
       }
 
       dynamic "env" {
@@ -140,7 +148,7 @@ resource "google_cloud_run_v2_service" "frontend" {
 
   template {
     service_account                  = google_service_account.frontend_runtime.email
-    timeout                          = "120s"
+    timeout                          = "240s"
     max_instance_request_concurrency = 80
 
     scaling {

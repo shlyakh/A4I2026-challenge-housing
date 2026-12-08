@@ -9,6 +9,8 @@ const toolLabels = new Map([
   ["draft_311_inspection_packet", "Drafted a 311 inspection request"],
 ]);
 
+export class CaseNotFoundError extends Error {}
+
 /**
  * @typedef {import("./agent.js").Intake} Intake
  * @typedef {import("./agent.js").AgentTurn} AgentTurn
@@ -27,6 +29,7 @@ async function request(path, body) {
     signal: AbortSignal.timeout(120_000),
   });
   const result = await response.json();
+  if (response.status === 404 && path === "/run") throw new CaseNotFoundError("Case not found.");
   if (!response.ok) throw new Error(result?.error ?? "The agent could not complete the request.");
   return result;
 }

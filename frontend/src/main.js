@@ -1,4 +1,4 @@
-import { createAdkAgent } from "./adk.js";
+import { CaseNotFoundError, createAdkAgent } from "./adk.js";
 import "./theme.js";
 
 const agent = createAdkAgent();
@@ -458,22 +458,29 @@ async function reviewCase(focusBrief = false) {
 async function sendQuestion(text) {
   const prompt = text.trim();
   if (!turn || !reviewedIntake || !prompt || pending) return;
+  const intake = reviewedIntake;
   pending = "follow-up";
   setError("chat-error", "");
   updateControls();
   try {
-    const result = await agent.followUp(turn, prompt, reviewedIntake);
+    const result = await agent.followUp(turn, prompt, intake);
     turn = { ...result, activity: result.activity ?? turn.activity };
     showMessage({ role: "user", text: prompt });
     showMessage({ role: "assistant", turn });
     question.value = "";
     renderBrief();
   } catch (error) {
-    setError("chat-error", error instanceof Error ? error.message : "Couldn’t send the question. Try again.");
+    if (error instanceof CaseNotFoundError) {
+      clearCase();
+      fillIntake(intake);
+      setError("intake-error", "This case session ended. Review the intake again to continue.");
+    } else {
+      setError("chat-error", error instanceof Error ? error.message : "Couldn’t send the question. Try again.");
+    }
   } finally {
     pending = null;
     updateControls();
-    question.focus();
+    (turn ? question : reviewButton).focus();
   }
 }
 

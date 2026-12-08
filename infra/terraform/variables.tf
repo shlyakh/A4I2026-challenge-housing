@@ -94,9 +94,9 @@ variable "agent_min_instances" {
 }
 
 variable "agent_max_instances" {
-  description = "Maximum Cloud Run instances for the ADK agent under burst load."
+  description = "Maximum Cloud Run agent instances. Keep at 1 while ADK sessions are in memory."
   type        = number
-  default     = 10
+  default     = 1
 }
 
 variable "agent_concurrency" {
@@ -147,7 +147,7 @@ variable "frontend_min_instances" {
 variable "allow_unauthenticated_frontend" {
   description = "Allow unauthenticated HTTP access to the frontend Cloud Run URL."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "artifacts_bucket_suffix" {

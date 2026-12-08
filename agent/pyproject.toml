@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "A4I 2026 Affordable Housing Stability & Eviction Prevention Navigator (Google ADK)"
 requires-python = ">=3.11"
 dependencies = [
-    "google-adk>=1.0.0",
+    "google-adk==2.16.0",
     "google-cloud-bigquery>=3.25.0",
     "google-auth>=2.35.0",
     "pydantic>=2.0.0",

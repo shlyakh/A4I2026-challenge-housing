@@ -22,7 +22,7 @@ substitutions:
   _ENABLE_BIGQUERY_MCP: "true"
   _BIGQUERY_MCP_URL: https://bigquery.googleapis.com/mcp
   _MIN_INSTANCES: "1"
-  _MAX_INSTANCES: "10"
+  _MAX_INSTANCES: "1"
   _CONCURRENCY: "20"
 
 options:
@@ -41,9 +41,6 @@ steps:
           echo "ERROR: agent/Dockerfile not found. Merge agent-gary (or add agent/Dockerfile) first." >&2
           exit 1
         fi
-        TAG="${SHORT_SHA:-${BUILD_ID}}"
-        echo "${TAG}" > /workspace/_image_tag
-        echo "Using image tag: ${TAG}"
 
   - id: run-unit-tests
     name: python:3.12-slim
@@ -55,14 +52,14 @@ steps:
       - |
         TEST_DIRS=()
         for d in agent tests; do
-          if [[ -d "${d}" ]] && find "${d}" -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
-            TEST_DIRS+=("${d}")
+          if [[ -d "$${d}" ]] && find "$${d}" -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
+            TEST_DIRS+=("$${d}")
           fi
         done
-        if [[ "${#TEST_DIRS[@]}" -gt 0 ]]; then
+        if [[ "$${#TEST_DIRS[@]}" -gt 0 ]]; then
           [[ -f agent/requirements.txt ]] && pip install --no-cache-dir -r agent/requirements.txt
           pip install --no-cache-dir pytest
-          PYTHONPATH="agent:." pytest -v "${TEST_DIRS[@]}"
+          PYTHONPATH="agent:." pytest -v "$${TEST_DIRS[@]}"
         else
           echo "No unit test files found under agent/ or tests/; skipping pytest."
         fi
@@ -75,11 +72,10 @@ steps:
       - pipefail
       - -c
       - |
-        TAG="$(cat /workspace/_image_tag)"
         IMAGE_BASE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}"
-        docker build -t "${IMAGE_BASE}:${TAG}" -t "${IMAGE_BASE}:latest" agent/
-        docker push "${IMAGE_BASE}:${TAG}"
-        docker push "${IMAGE_BASE}:latest"
+        docker build -t "$${IMAGE_BASE}:${BUILD_ID}" -t "$${IMAGE_BASE}:latest" agent/
+        docker push "$${IMAGE_BASE}:${BUILD_ID}"
+        docker push "$${IMAGE_BASE}:latest"
 
   - id: deploy-cloud-run
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
@@ -89,12 +85,11 @@ steps:
       - pipefail
       - -c
       - |
-        TAG="$(cat /workspace/_image_tag)"
-        IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:${TAG}"
+        IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:${BUILD_ID}"
         gcloud run deploy "${_SERVICE_NAME}" \
           --project="${PROJECT_ID}" \
           --region="${_REGION}" \
-          --image="${IMAGE}" \
+          --image="$${IMAGE}" \
           --port=8080 \
           --service-account="${_AGENT_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com" \
           --min-instances="${_MIN_INSTANCES}" \
@@ -114,14 +109,11 @@ steps:
       - pipefail
       - -c
       - |
-        SERVICE_URL="$(gcloud run services describe "${_SERVICE_NAME}" \
+        SERVICE_URL="$$(gcloud run services describe "${_SERVICE_NAME}" \
           --project="${PROJECT_ID}" --region="${_REGION}" \
           --format='value(status.url)')"
-        echo "Smoke-testing ADK endpoint: ${SERVICE_URL}/list-apps"
-        TOKEN="$(gcloud auth print-identity-token --audiences="${SERVICE_URL}" 2>/dev/null || true)"
-        if [[ -n "${TOKEN}" ]]; then
-          RESPONSE="$(curl -fsS --retry 3 --retry-delay 3 -H "Authorization: Bearer ${TOKEN}" "${SERVICE_URL}/list-apps")"
-        else
-          RESPONSE="$(curl -fsS --retry 3 --retry-delay 3 "${SERVICE_URL}/list-apps")"
-        fi
-        echo "Discovered ADK apps: ${RESPONSE}"
+        echo "Smoke-testing ADK endpoint: $${SERVICE_URL}/list-apps"
+        TOKEN="$$(gcloud auth print-identity-token --audiences="$${SERVICE_URL}")"
+        RESPONSE="$$(curl -fsS --max-time 30 --retry 3 --retry-delay 3 -H "Authorization: Bearer $${TOKEN}" "$${SERVICE_URL}/list-apps")"
+        printf '%s\n' "$${RESPONSE}" | grep -q '"housing_navigator"'
+        echo "ADK API is serving housing_navigator."

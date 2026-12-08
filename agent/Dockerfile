@@ -13,5 +13,5 @@ COPY housing_navigator ./housing_navigator
 
 EXPOSE 8080
 
-# Serves the ADK web UI + REST API on Cloud Run's $PORT.
-CMD ["sh", "-c", "adk web --host 0.0.0.0 --port ${PORT:-8080} --allow_origins 'regex:https://.*\\.run\\.app' /app"]
+# Serve only the API. The frontend calls it through Cloud Run IAM.
+CMD ["sh", "-c", "exec adk api_server --host 0.0.0.0 --port ${PORT:-8080} --no-reload --no_use_local_storage /app"]

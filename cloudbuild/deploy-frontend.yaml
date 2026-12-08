@@ -1,9 +1,5 @@
-# Builds, deploys, and smoke-tests a custom web UI from frontend/Dockerfile on Cloud Run,
-# automatically wiring AGENT_SERVICE_URL and attaching the frontend runtime service account.
-#
-# Recommended trigger: Push to main (includedFiles: frontend/**)
-# Manual run:
-#   gcloud builds submit --config=cloudbuild/deploy-frontend.yaml .
+# Build the UI and proxy image, deploy it to Cloud Run, then verify the private ADK connection.
+# Run with the Terraform-managed Cloud Build deployer. See infra/README.md.
 
 substitutions:
   _REGION: us-central1
@@ -11,14 +7,12 @@ substitutions:
   _SERVICE_NAME: a4i-housing-frontend
   _FRONTEND_SA_NAME: a4i-housing-frontend
   _AGENT_SERVICE: a4i-housing-agent
-  _METRO_AREA: New York
-  _MIN_INSTANCES: "1"
 
 options:
   logging: CLOUD_LOGGING_ONLY
 
 steps:
-  - id: preflight-frontend-dockerfile
+  - id: find-services
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     entrypoint: bash
     args:
@@ -26,17 +20,12 @@ steps:
       - pipefail
       - -c
       - |
-        if [[ ! -f frontend/Dockerfile ]]; then
-          echo "ERROR: frontend/Dockerfile not found. Add your frontend app and Dockerfile under frontend/ first." >&2
-          exit 1
-        fi
-        TAG="${SHORT_SHA:-${BUILD_ID}}"
-        echo "${TAG}" > /workspace/_image_tag
-        AGENT_URL="$(gcloud run services describe "${_AGENT_SERVICE}" \
-          --project="${PROJECT_ID}" --region="${_REGION}" \
-          --format='value(status.url)' 2>/dev/null || true)"
-        echo "${AGENT_URL}" > /workspace/_agent_url
-        echo "Using image tag: ${TAG}, agent URL: ${AGENT_URL:-<not deployed yet>}"
+        gcloud run services describe "${_SERVICE_NAME}" --project="${PROJECT_ID}" \
+          --region="${_REGION}" --format='value(status.url)' > /workspace/_frontend_url
+        gcloud run services describe "${_AGENT_SERVICE}" --project="${PROJECT_ID}" \
+          --region="${_REGION}" --format='value(status.url)' > /workspace/_agent_url
+        test -s /workspace/_frontend_url
+        test -s /workspace/_agent_url
 
   - id: build-and-push-frontend
     name: gcr.io/cloud-builders/docker
@@ -46,16 +35,9 @@ steps:
       - pipefail
       - -c
       - |
-        TAG="$(cat /workspace/_image_tag)"
-        AGENT_URL="$(cat /workspace/_agent_url)"
-        IMAGE_BASE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}"
-        docker build \
-          --build-arg "AGENT_SERVICE_URL=${AGENT_URL}" \
-          -t "${IMAGE_BASE}:${TAG}" \
-          -t "${IMAGE_BASE}:latest" \
-          frontend/
-        docker push "${IMAGE_BASE}:${TAG}"
-        docker push "${IMAGE_BASE}:latest"
+        IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:${BUILD_ID}"
+        docker build -t "$${IMAGE}" frontend/
+        docker push "$${IMAGE}"
 
   - id: deploy-frontend-cloud-run
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
@@ -65,23 +47,15 @@ steps:
       - pipefail
       - -c
       - |
-        TAG="$(cat /workspace/_image_tag)"
-        AGENT_URL="$(cat /workspace/_agent_url)"
-        IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:${TAG}"
+        AGENT_URL="$$(cat /workspace/_agent_url)"
+        IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:${BUILD_ID}"
         gcloud run deploy "${_SERVICE_NAME}" \
           --project="${PROJECT_ID}" \
           --region="${_REGION}" \
-          --image="${IMAGE}" \
+          --image="$${IMAGE}" \
           --port=8080 \
           --service-account="${_FRONTEND_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com" \
-          --min-instances="${_MIN_INSTANCES}" \
-          --max-instances=10 \
-          --concurrency=80 \
-          --timeout=120 \
-          --cpu=1 \
-          --memory=1Gi \
-          --cpu-boost \
-          --set-env-vars="^|^AGENT_SERVICE_URL=${AGENT_URL}|A4I_METRO=${_METRO_AREA}"
+          --update-env-vars="AGENT_SERVICE_URL=$${AGENT_URL}"
 
   - id: smoke-test-live-frontend
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
@@ -91,9 +65,11 @@ steps:
       - pipefail
       - -c
       - |
-        SERVICE_URL="$(gcloud run services describe "${_SERVICE_NAME}" \
-          --project="${PROJECT_ID}" --region="${_REGION}" \
-          --format='value(status.url)')"
-        echo "Smoke-testing frontend URL: ${SERVICE_URL}"
-        curl -fsS --retry 3 --retry-delay 3 -o /dev/null "${SERVICE_URL}"
-        echo "Frontend health check passed."
+        SERVICE_URL="$$(cat /workspace/_frontend_url)"
+        TOKEN="$$(gcloud auth print-identity-token --audiences="$${SERVICE_URL}")"
+        curl -fsS --max-time 30 --retry 3 -o /dev/null \
+          -H "Authorization: Bearer $${TOKEN}" "$${SERVICE_URL}/"
+        curl -fsS --max-time 30 -o /dev/null \
+          -H "Authorization: Bearer $${TOKEN}" -H 'Content-Type: application/json' -d '{}' \
+          "$${SERVICE_URL}/apps/housing_navigator/users/preview-$$(echo '${BUILD_ID}' | tr -d '-')/sessions"
+        echo "Frontend load and private ADK session creation passed."

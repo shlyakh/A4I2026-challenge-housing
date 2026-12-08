@@ -111,6 +111,7 @@ resource "google_cloud_run_v2_service" "agent" {
   depends_on = [
     google_project_service.enabled_apis["run.googleapis.com"],
     google_project_iam_member.agent_roles,
+    google_project_iam_member.agent_managed_mcp_roles,
     google_project_iam_member.agent_secret_accessor,
   ]
 }
@@ -165,10 +166,6 @@ resource "google_cloud_run_v2_service" "frontend" {
       env {
         name  = "AGENT_SERVICE_URL"
         value = var.enable_agent_service ? google_cloud_run_v2_service.agent[0].uri : ""
-      }
-      env {
-        name  = "A4I_METRO"
-        value = var.metro_area
       }
     }
   }

@@ -21,7 +21,8 @@ resource "google_cloudbuild_trigger" "infra_plan_pr" {
   }
 
   substitutions = {
-    _REGION = var.region
+    _REGION                  = var.region
+    _ENABLE_FRONTEND_SERVICE = tostring(var.enable_frontend_service)
   }
 
   depends_on = [google_project_service.enabled_apis["cloudbuild.googleapis.com"]]
@@ -45,7 +46,8 @@ resource "google_cloudbuild_trigger" "infra_apply_main" {
   }
 
   substitutions = {
-    _REGION = var.region
+    _REGION                  = var.region
+    _ENABLE_FRONTEND_SERVICE = tostring(var.enable_frontend_service)
   }
 
   depends_on = [google_project_service.enabled_apis["cloudbuild.googleapis.com"]]
@@ -74,9 +76,10 @@ resource "google_cloudbuild_trigger" "agent_ci_pr" {
 resource "google_cloudbuild_trigger" "deploy_agent_main" {
   count = var.enable_github_triggers ? 1 : 0
 
-  name        = "a4i-deploy-agent-main"
-  description = "Test, build, and deploy ADK agent to Cloud Run on merge to main touching agent/**."
-  filename    = "cloudbuild/deploy-agent.yaml"
+  name            = "a4i-deploy-agent-main"
+  description     = "Test, build, and deploy ADK agent to Cloud Run on merge to main touching agent/**."
+  filename        = "cloudbuild/deploy-agent.yaml"
+  service_account = google_service_account.cloudbuild_deployer.id
 
   included_files = ["agent/**", "tests/**"]
 
@@ -95,6 +98,9 @@ resource "google_cloudbuild_trigger" "deploy_agent_main" {
     _AR_REPO         = var.artifact_registry_repo
     _SERVICE_NAME    = var.agent_service_name
     _METRO_AREA      = var.metro_area
+    _MIN_INSTANCES   = tostring(var.agent_min_instances)
+    _MAX_INSTANCES   = tostring(var.agent_max_instances)
+    _CONCURRENCY     = tostring(var.agent_concurrency)
   }
 
   depends_on = [google_project_service.enabled_apis["cloudbuild.googleapis.com"]]
@@ -103,9 +109,10 @@ resource "google_cloudbuild_trigger" "deploy_agent_main" {
 resource "google_cloudbuild_trigger" "deploy_frontend_main" {
   count = var.enable_github_triggers && var.enable_frontend_service ? 1 : 0
 
-  name        = "a4i-deploy-frontend-main"
-  description = "Build and deploy custom frontend web UI to Cloud Run on merge to main touching frontend/**."
-  filename    = "cloudbuild/deploy-frontend.yaml"
+  name            = "a4i-deploy-frontend-main"
+  description     = "Build and deploy custom frontend web UI to Cloud Run on merge to main touching frontend/**."
+  filename        = "cloudbuild/deploy-frontend.yaml"
+  service_account = google_service_account.cloudbuild_deployer.id
 
   included_files = ["frontend/**"]
 
@@ -122,7 +129,6 @@ resource "google_cloudbuild_trigger" "deploy_frontend_main" {
     _AR_REPO       = var.artifact_registry_repo
     _SERVICE_NAME  = var.frontend_service_name
     _AGENT_SERVICE = var.agent_service_name
-    _METRO_AREA    = var.metro_area
   }
 
   depends_on = [google_project_service.enabled_apis["cloudbuild.googleapis.com"]]

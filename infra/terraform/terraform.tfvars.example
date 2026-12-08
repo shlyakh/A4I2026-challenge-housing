@@ -19,7 +19,7 @@ bigquery_mcp_url    = "https://bigquery.googleapis.com/mcp"
 # Cloud Run: ADK Agent
 enable_agent_service        = true
 agent_min_instances         = 1
-agent_max_instances         = 10
+agent_max_instances         = 1
 agent_concurrency           = 20
 allow_unauthenticated_agent = false
 
@@ -31,7 +31,7 @@ allow_unauthenticated_agent = false
 # Optional: Custom Frontend Web UI (enable once frontend/Dockerfile is ready)
 enable_frontend_service        = false
 frontend_min_instances         = 1
-allow_unauthenticated_frontend = true
+allow_unauthenticated_frontend = false
 
 # Optional: Firestore Native DB for multi-paralegal intake queue / persistent ADK sessions
 enable_firestore   = false

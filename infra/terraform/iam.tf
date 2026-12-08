@@ -72,6 +72,17 @@ resource "google_project_iam_member" "agent_roles" {
   member  = "serviceAccount:${google_service_account.agent_runtime.email}"
 }
 
+resource "google_project_iam_member" "agent_managed_mcp_roles" {
+  for_each = var.enable_bigquery_mcp && var.bigquery_mcp_url == "https://bigquery.googleapis.com/mcp" ? toset([
+    "roles/mcp.toolUser",
+    "roles/serviceusage.serviceUsageConsumer",
+  ]) : toset([])
+
+  project = var.project_id
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.agent_runtime.email}"
+}
+
 resource "google_project_iam_member" "mcp_toolbox_roles" {
   for_each = local.mcp_toolbox_roles
 

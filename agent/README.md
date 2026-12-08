@@ -97,14 +97,4 @@ agent/
 
 ## Deploy to Google Cloud Run
 
-From inside `agent/`:
-
-```bash
-PROJECT_ID="$(gcloud config get-value project)"
-gcloud run deploy housing-stability-navigator \
-  --source . \
-  --region us-central1 \
-  --allow-unauthenticated \
-  --min-instances 1 \
-  --set-env-vars "GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=global,GOOGLE_GENAI_MODEL=gemini-3.8-flash,A4I_DATASET=a4i_housing,A4I_LOCATION=US,A4I_VERTEX_CONNECTION=us.a4i-vertex,A4I_METRO=New York,ENABLE_BIGQUERY_MCP=true"
-```
+Follow the [Terraform and Cloud Build deployment steps](../infra/README.md) from the repository root. The agent container serves the ADK REST API. The frontend service invokes it with its own Cloud Run identity, and the agent’s runtime identity reads BigQuery and calls Vertex AI.

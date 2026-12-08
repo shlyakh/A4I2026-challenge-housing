@@ -6,6 +6,7 @@
 substitutions:
   _REGION: us-central1
   _TF_VERSION: "1.9.8"
+  _ENABLE_FRONTEND_SERVICE: "false"
 
 options:
   logging: CLOUD_LOGGING_ONLY
@@ -28,6 +29,7 @@ steps:
       - -no-color
       - -var=project_id=${PROJECT_ID}
       - -var=region=${_REGION}
+      - -var=enable_frontend_service=${_ENABLE_FRONTEND_SERVICE}
       - -out=tfplan
 
   - id: terraform-apply

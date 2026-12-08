@@ -1,8 +1,8 @@
-# Runs agent unit tests, builds agent/Dockerfile (matching agent-gary),
-# pushes to Artifact Registry, and deploys to Cloud Run with scaling & tuning flags
-# aligned with infra/terraform/cloud_run.tf and housing_navigator/config.py.
+# Tests, builds, deploys, and smoke-tests the ADK agent on Cloud Run.
+# Aligned with agent-gary (agent/Dockerfile, housing_navigator/config.py) and
+# infra/terraform/cloud_run.tf.
 #
-# Recommended trigger: Push to main (includedFiles: agent/**)
+# Recommended trigger: Push to main (includedFiles: agent/**, tests/**)
 # Manual run:
 #   gcloud builds submit --config=cloudbuild/deploy-agent.yaml .
 
@@ -45,7 +45,7 @@ steps:
         echo "${TAG}" > /workspace/_image_tag
         echo "Using image tag: ${TAG}"
 
-  - id: run-agent-unit-tests
+  - id: run-unit-tests
     name: python:3.12-slim
     entrypoint: bash
     args:
@@ -53,12 +53,18 @@ steps:
       - pipefail
       - -c
       - |
-        if find agent -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
+        TEST_DIRS=()
+        for d in agent tests; do
+          if [[ -d "${d}" ]] && find "${d}" -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
+            TEST_DIRS+=("${d}")
+          fi
+        done
+        if [[ "${#TEST_DIRS[@]}" -gt 0 ]]; then
           [[ -f agent/requirements.txt ]] && pip install --no-cache-dir -r agent/requirements.txt
           pip install --no-cache-dir pytest
-          pytest -v agent/
+          PYTHONPATH="agent:." pytest -v "${TEST_DIRS[@]}"
         else
-          echo "No unit test files found under agent/; skipping pytest."
+          echo "No unit test files found under agent/ or tests/; skipping pytest."
         fi
 
   - id: build-and-push-image
@@ -99,3 +105,23 @@ steps:
           --memory=2Gi \
           --cpu-boost \
           --set-env-vars="^|^GOOGLE_GENAI_USE_VERTEXAI=TRUE|GOOGLE_CLOUD_PROJECT=${PROJECT_ID}|GOOGLE_CLOUD_LOCATION=${_VERTEX_LOCATION}|GOOGLE_GENAI_MODEL=${_GEMINI_MODEL}|A4I_DATASET=${_DATASET}|A4I_LOCATION=${_BQ_LOCATION}|A4I_VERTEX_CONNECTION=${_VERTEX_CONNECTION}|A4I_EMBEDDING_MODEL=${_EMBEDDING_MODEL}|A4I_METRO=${_METRO_AREA}|A4I_ARTIFACTS_BUCKET=${PROJECT_ID}-${_ARTIFACTS_BUCKET_SUFFIX}|ENABLE_BIGQUERY_MCP=${_ENABLE_BIGQUERY_MCP}|BIGQUERY_MCP_URL=${_BIGQUERY_MCP_URL}"
+
+  - id: smoke-test-live-agent
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        SERVICE_URL="$(gcloud run services describe "${_SERVICE_NAME}" \
+          --project="${PROJECT_ID}" --region="${_REGION}" \
+          --format='value(status.url)')"
+        echo "Smoke-testing ADK endpoint: ${SERVICE_URL}/list-apps"
+        TOKEN="$(gcloud auth print-identity-token --audiences="${SERVICE_URL}" 2>/dev/null || true)"
+        if [[ -n "${TOKEN}" ]]; then
+          RESPONSE="$(curl -fsS --retry 3 --retry-delay 3 -H "Authorization: Bearer ${TOKEN}" "${SERVICE_URL}/list-apps")"
+        else
+          RESPONSE="$(curl -fsS --retry 3 --retry-delay 3 "${SERVICE_URL}/list-apps")"
+        fi
+        echo "Discovered ADK apps: ${RESPONSE}"

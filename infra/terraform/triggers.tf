@@ -58,7 +58,7 @@ resource "google_cloudbuild_trigger" "agent_ci_pr" {
   description = "Run Python unit tests and Docker build check on PRs touching agent/**."
   filename    = "cloudbuild/agent-ci.yaml"
 
-  included_files = ["agent/**"]
+  included_files = ["agent/**", "tests/**"]
 
   github {
     owner = var.github_owner
@@ -78,7 +78,7 @@ resource "google_cloudbuild_trigger" "deploy_agent_main" {
   description = "Test, build, and deploy ADK agent to Cloud Run on merge to main touching agent/**."
   filename    = "cloudbuild/deploy-agent.yaml"
 
-  included_files = ["agent/**"]
+  included_files = ["agent/**", "tests/**"]
 
   github {
     owner = var.github_owner
@@ -139,6 +139,7 @@ resource "google_cloudbuild_trigger" "data_pipeline_main" {
     "data_nyc/**",
     "data_nyc_byod/**",
     "scripts/load.sh",
+    "infra/scripts/build-byod-layer.sh",
     "infra/scripts/materialize-embeddings.sh",
   ]
 

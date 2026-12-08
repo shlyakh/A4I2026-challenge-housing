@@ -18,6 +18,14 @@ resource "google_service_account" "mcp_toolbox" {
   depends_on = [google_project_service.enabled_apis["iam.googleapis.com"]]
 }
 
+resource "google_service_account" "frontend_runtime" {
+  account_id   = "a4i-housing-frontend"
+  display_name = "A4I Housing Frontend Web UI Runtime"
+  description  = "Runtime identity for the custom frontend Cloud Run service invoking the ADK agent."
+
+  depends_on = [google_project_service.enabled_apis["iam.googleapis.com"]]
+}
+
 resource "google_service_account" "cloudbuild_deployer" {
   account_id   = "a4i-cloudbuild-deployer"
   display_name = "A4I Housing Cloud Build Deployer"

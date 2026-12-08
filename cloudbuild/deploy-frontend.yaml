@@ -1,5 +1,5 @@
-# Builds and deploys a custom web UI from frontend/Dockerfile to Cloud Run,
-# automatically wiring AGENT_SERVICE_URL to the deployed ADK agent URL.
+# Builds, deploys, and smoke-tests a custom web UI from frontend/Dockerfile on Cloud Run,
+# automatically wiring AGENT_SERVICE_URL and attaching the frontend runtime service account.
 #
 # Recommended trigger: Push to main (includedFiles: frontend/**)
 # Manual run:
@@ -9,6 +9,7 @@ substitutions:
   _REGION: us-central1
   _AR_REPO: a4i-housing
   _SERVICE_NAME: a4i-housing-frontend
+  _FRONTEND_SA_NAME: a4i-housing-frontend
   _AGENT_SERVICE: a4i-housing-agent
   _METRO_AREA: New York
   _MIN_INSTANCES: "1"
@@ -72,6 +73,7 @@ steps:
           --region="${_REGION}" \
           --image="${IMAGE}" \
           --port=8080 \
+          --service-account="${_FRONTEND_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com" \
           --min-instances="${_MIN_INSTANCES}" \
           --max-instances=10 \
           --concurrency=80 \
@@ -80,3 +82,18 @@ steps:
           --memory=1Gi \
           --cpu-boost \
           --set-env-vars="^|^AGENT_SERVICE_URL=${AGENT_URL}|A4I_METRO=${_METRO_AREA}"
+
+  - id: smoke-test-live-frontend
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        SERVICE_URL="$(gcloud run services describe "${_SERVICE_NAME}" \
+          --project="${PROJECT_ID}" --region="${_REGION}" \
+          --format='value(status.url)')"
+        echo "Smoke-testing frontend URL: ${SERVICE_URL}"
+        curl -fsS --retry 3 --retry-delay 3 -o /dev/null "${SERVICE_URL}"
+        echo "Frontend health check passed."

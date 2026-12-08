@@ -1,7 +1,10 @@
-# Loads the selected metro's 5 BigQuery tables via scripts/load.sh (default: new-york),
-# loads pre-built NYC BYOD Parquet tables from data_nyc_byod/ when present, materializes
-# complaints_embedded + bulletins_embedded + statutes_embedded via AI.EMBED, and verifies
-# 0 DECOY-* leaks in post-filtered VECTOR_SEARCH.
+# End-to-end BigQuery data & vector search pipeline:
+#   1. Loads the selected metro's 5 starter tables via scripts/load.sh (default: new-york)
+#   2. Loads data_nyc_byod/*.parquet (when present), runs dual-layer spatial tract join +
+#      PLUTO enrichment, creates byod_v_311_hpd_corroboration & byod_v_heat_season_lows,
+#      and enforces the automated PII/schema/governance gate
+#   3. Materializes complaints_embedded, bulletins_embedded, and statutes_embedded via AI.EMBED
+#      and verifies 0 DECOY-* leaks in post-filtered VECTOR_SEARCH
 #
 # Manual run:
 #   gcloud builds submit --config=cloudbuild/data-pipeline.yaml \
@@ -33,7 +36,7 @@ steps:
         gcloud config set project "${PROJECT_ID}"
         bash scripts/load.sh "${_METRO}"
 
-  - id: load-byod-parquet-if-present
+  - id: build-byod-layer-and-governance-gate
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     entrypoint: bash
     env:
@@ -46,18 +49,7 @@ steps:
       - -c
       - |
         gcloud config set project "${PROJECT_ID}"
-        if [[ -d data_nyc_byod ]]; then
-          for tbl in byod_hpd_open_bldg byod_pluto_residential_lots byod_hpd_conh byod_rules; do
-            if [[ -f "data_nyc_byod/${tbl}.parquet" ]]; then
-              echo "Loading BYOD table ${_DATASET}.${tbl}..."
-              bq --project_id="${PROJECT_ID}" --location="${_BQ_LOCATION}" load \
-                --source_format=PARQUET --replace \
-                "${_DATASET}.${tbl}" "data_nyc_byod/${tbl}.parquet"
-            fi
-          done
-        else
-          echo "data_nyc_byod/ not present on this branch; skipping BYOD Parquet load."
-        fi
+        bash infra/scripts/build-byod-layer.sh
 
   - id: materialize-embeddings
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim

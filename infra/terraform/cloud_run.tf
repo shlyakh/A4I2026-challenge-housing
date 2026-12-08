@@ -138,6 +138,7 @@ resource "google_cloud_run_v2_service" "frontend" {
   labels   = var.labels
 
   template {
+    service_account                  = google_service_account.frontend_runtime.email
     timeout                          = "120s"
     max_instance_request_concurrency = 80
 
@@ -191,6 +192,17 @@ resource "google_cloud_run_v2_service_iam_member" "frontend_public_invoker" {
   name     = google_cloud_run_v2_service.frontend[0].name
   role     = "roles/run.invoker"
   member   = "allUsers"
+}
+
+# Allow the frontend service account to invoke the ADK agent even when agent auth is private
+resource "google_cloud_run_v2_service_iam_member" "frontend_invokes_agent" {
+  count = var.enable_frontend_service && var.enable_agent_service ? 1 : 0
+
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.agent[0].name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.frontend_runtime.email}"
 }
 
 # ------------------------------------------------------------------------------

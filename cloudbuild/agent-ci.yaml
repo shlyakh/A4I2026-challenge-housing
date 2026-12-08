@@ -1,0 +1,47 @@
+# PR validation pipeline for agent/ and tests/:
+#   1. Runs pytest across agent/ (housing_navigator, relief_agent) and root tests/ (BYOD & rules)
+#   2. Verifies agent/Dockerfile builds cleanly without deploying
+#
+# Recommended trigger: Pull Requests targeting main (includedFiles: agent/**, tests/**)
+# Manual run:
+#   gcloud builds submit --config=cloudbuild/agent-ci.yaml .
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: run-unit-tests
+    name: python:3.12-slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        [[ -f agent/requirements.txt ]] && pip install --no-cache-dir -r agent/requirements.txt
+        pip install --no-cache-dir pytest
+        TEST_DIRS=()
+        for d in agent tests; do
+          if [[ -d "${d}" ]] && find "${d}" -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
+            TEST_DIRS+=("${d}")
+          fi
+        done
+        if [[ "${#TEST_DIRS[@]}" -gt 0 ]]; then
+          PYTHONPATH="agent:." pytest -v "${TEST_DIRS[@]}"
+        else
+          echo "No unit test files found under agent/ or tests/ yet; skipping pytest."
+        fi
+
+  - id: verify-agent-docker-build
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        if [[ -f agent/Dockerfile ]]; then
+          docker build --no-cache -t a4i-housing-agent:ci-check agent/
+        else
+          echo "agent/Dockerfile not present yet; skipping Docker build check."
+        fi

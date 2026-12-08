@@ -1,0 +1,41 @@
+# Applies Terraform infrastructure changes to the target GCP project.
+# Recommended trigger: Push to main (includedFiles: infra/terraform/**)
+# Manual run:
+#   gcloud builds submit --config=cloudbuild/infra-apply.yaml .
+
+substitutions:
+  _REGION: us-central1
+  _TF_VERSION: "1.9.8"
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: terraform-init
+    name: hashicorp/terraform:${_TF_VERSION}
+    dir: infra/terraform
+    args:
+      - init
+      - -input=false
+      - -backend-config=bucket=${PROJECT_ID}-tfstate
+
+  - id: terraform-plan
+    name: hashicorp/terraform:${_TF_VERSION}
+    dir: infra/terraform
+    args:
+      - plan
+      - -input=false
+      - -no-color
+      - -var=project_id=${PROJECT_ID}
+      - -var=region=${_REGION}
+      - -out=tfplan
+
+  - id: terraform-apply
+    name: hashicorp/terraform:${_TF_VERSION}
+    dir: infra/terraform
+    args:
+      - apply
+      - -input=false
+      - -auto-approve
+      - -no-color
+      - tfplan

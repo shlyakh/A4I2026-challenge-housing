@@ -1,0 +1,48 @@
+# Copy to terraform.tfvars (git-ignored) for local Terraform runs.
+# Cloud Build passes -var="project_id=${PROJECT_ID}" automatically.
+
+project_id      = "your-gcp-project-id"
+region          = "us-central1"
+vertex_location = "global"
+gemini_model    = "gemini-3.8-flash"
+metro_area      = "New York"
+
+# Keep bq_location = "US" so a4i_housing and us.a4i-vertex co-locate
+bq_location      = "US"
+bq_dataset_id    = "a4i_housing"
+bq_connection_id = "a4i-vertex"
+
+# Managed BigQuery MCP (used by agent/housing_navigator/mcp_tools.py)
+enable_bigquery_mcp = true
+bigquery_mcp_url    = "https://bigquery.googleapis.com/mcp"
+
+# Cloud Run: ADK Agent
+enable_agent_service        = true
+agent_min_instances         = 1
+agent_max_instances         = 10
+agent_concurrency           = 20
+allow_unauthenticated_agent = false
+
+# Optional: Inject external API keys from Secret Manager into the ADK agent
+# secret_env_vars = {
+#   GOOGLE_MAPS_API_KEY = { secret_name = "google-maps-api-key", version = "latest" }
+# }
+
+# Optional: Custom Frontend Web UI (enable once frontend/Dockerfile is ready)
+enable_frontend_service        = false
+frontend_min_instances         = 1
+allow_unauthenticated_frontend = true
+
+# Optional: Firestore Native DB for multi-paralegal intake queue / persistent ADK sessions
+enable_firestore   = false
+firestore_location = "nam5"
+
+# Optional: Self-hosted MCP Toolbox (not needed when using managed BigQuery MCP)
+enable_mcp_toolbox        = false
+mcp_toolbox_min_instances = 1
+
+# Optional: Path-filtered GitHub Cloud Build triggers (enable after connecting GitHub in Cloud Build)
+enable_github_triggers = false
+github_owner           = "shlyakh"
+github_repo            = "A4I2026-challenge-housing"
+github_branch          = "^main$"

@@ -1,0 +1,99 @@
+# Builds, deploys, and smoke-tests a custom web UI from frontend/Dockerfile on Cloud Run,
+# automatically wiring AGENT_SERVICE_URL and attaching the frontend runtime service account.
+#
+# Recommended trigger: Push to main (includedFiles: frontend/**)
+# Manual run:
+#   gcloud builds submit --config=cloudbuild/deploy-frontend.yaml .
+
+substitutions:
+  _REGION: us-central1
+  _AR_REPO: a4i-housing
+  _SERVICE_NAME: a4i-housing-frontend
+  _FRONTEND_SA_NAME: a4i-housing-frontend
+  _AGENT_SERVICE: a4i-housing-agent
+  _METRO_AREA: New York
+  _MIN_INSTANCES: "1"
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: preflight-frontend-dockerfile
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        if [[ ! -f frontend/Dockerfile ]]; then
+          echo "ERROR: frontend/Dockerfile not found. Add your frontend app and Dockerfile under frontend/ first." >&2
+          exit 1
+        fi
+        TAG="${SHORT_SHA:-${BUILD_ID}}"
+        echo "${TAG}" > /workspace/_image_tag
+        AGENT_URL="$(gcloud run services describe "${_AGENT_SERVICE}" \
+          --project="${PROJECT_ID}" --region="${_REGION}" \
+          --format='value(status.url)' 2>/dev/null || true)"
+        echo "${AGENT_URL}" > /workspace/_agent_url
+        echo "Using image tag: ${TAG}, agent URL: ${AGENT_URL:-<not deployed yet>}"
+
+  - id: build-and-push-frontend
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        TAG="$(cat /workspace/_image_tag)"
+        AGENT_URL="$(cat /workspace/_agent_url)"
+        IMAGE_BASE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}"
+        docker build \
+          --build-arg "AGENT_SERVICE_URL=${AGENT_URL}" \
+          -t "${IMAGE_BASE}:${TAG}" \
+          -t "${IMAGE_BASE}:latest" \
+          frontend/
+        docker push "${IMAGE_BASE}:${TAG}"
+        docker push "${IMAGE_BASE}:latest"
+
+  - id: deploy-frontend-cloud-run
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        TAG="$(cat /workspace/_image_tag)"
+        AGENT_URL="$(cat /workspace/_agent_url)"
+        IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:${TAG}"
+        gcloud run deploy "${_SERVICE_NAME}" \
+          --project="${PROJECT_ID}" \
+          --region="${_REGION}" \
+          --image="${IMAGE}" \
+          --port=8080 \
+          --service-account="${_FRONTEND_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com" \
+          --min-instances="${_MIN_INSTANCES}" \
+          --max-instances=10 \
+          --concurrency=80 \
+          --timeout=120 \
+          --cpu=1 \
+          --memory=1Gi \
+          --cpu-boost \
+          --set-env-vars="^|^AGENT_SERVICE_URL=${AGENT_URL}|A4I_METRO=${_METRO_AREA}"
+
+  - id: smoke-test-live-frontend
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        SERVICE_URL="$(gcloud run services describe "${_SERVICE_NAME}" \
+          --project="${PROJECT_ID}" --region="${_REGION}" \
+          --format='value(status.url)')"
+        echo "Smoke-testing frontend URL: ${SERVICE_URL}"
+        curl -fsS --retry 3 --retry-delay 3 -o /dev/null "${SERVICE_URL}"
+        echo "Frontend health check passed."

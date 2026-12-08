@@ -1,0 +1,69 @@
+# End-to-end BigQuery data & vector search pipeline:
+#   1. Loads the selected metro's 5 starter tables via scripts/load.sh (default: new-york)
+#   2. Loads data_nyc_byod/*.parquet (when present), runs dual-layer spatial tract join +
+#      PLUTO enrichment, creates byod_v_311_hpd_corroboration & byod_v_heat_season_lows,
+#      and enforces the automated PII/schema/governance gate
+#   3. Materializes complaints_embedded, bulletins_embedded, and statutes_embedded via AI.EMBED
+#      and verifies 0 DECOY-* leaks in post-filtered VECTOR_SEARCH
+#
+# Manual run:
+#   gcloud builds submit --config=cloudbuild/data-pipeline.yaml \
+#     --substitutions=_METRO=new-york .
+
+substitutions:
+  _METRO: new-york
+  _DATASET: a4i_housing
+  _BQ_LOCATION: US
+  _VERTEX_CONNECTION: us.a4i-vertex
+  _EMBEDDING_MODEL: gemini-embedding-2
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: load-starter-bq-tables
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    env:
+      - GOOGLE_CLOUD_PROJECT=${PROJECT_ID}
+      - A4I_DATASET=${_DATASET}
+      - A4I_LOCATION=${_BQ_LOCATION}
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        gcloud config set project "${PROJECT_ID}"
+        bash scripts/load.sh "${_METRO}"
+
+  - id: build-byod-layer-and-governance-gate
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    env:
+      - GOOGLE_CLOUD_PROJECT=${PROJECT_ID}
+      - A4I_DATASET=${_DATASET}
+      - A4I_LOCATION=${_BQ_LOCATION}
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        gcloud config set project "${PROJECT_ID}"
+        bash infra/scripts/build-byod-layer.sh
+
+  - id: materialize-embeddings
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    env:
+      - GOOGLE_CLOUD_PROJECT=${PROJECT_ID}
+      - A4I_DATASET=${_DATASET}
+      - A4I_LOCATION=${_BQ_LOCATION}
+      - A4I_VERTEX_CONNECTION=${_VERTEX_CONNECTION}
+      - A4I_EMBEDDING_MODEL=${_EMBEDDING_MODEL}
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        gcloud config set project "${PROJECT_ID}"
+        bash infra/scripts/materialize-embeddings.sh

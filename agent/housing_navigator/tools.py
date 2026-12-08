@@ -15,6 +15,12 @@ from typing import Any
 from google.cloud import bigquery
 
 from .config import AgentConfig, load_config
+from .validation import (
+    classify_complaint_exclusion,
+    normalize_geoid,
+    screen_relief_program_eligibility,
+    scrub_public_311_text,
+)
 
 _SAFE_CONN_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _SAFE_ENDPOINT_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
@@ -52,29 +58,12 @@ def _row_to_dict(row: bigquery.Row) -> dict[str, Any]:
 
 
 def _normalize_geoid(geoid: str) -> str:
-    cleaned = geoid.strip()
-    if not cleaned:
-        return ""
-    if cleaned.isdigit() and len(cleaned) <= 11:
-        return cleaned.zfill(11)
-    return cleaned
+    return normalize_geoid(geoid)
 
 
 def _classify_exclusion_reason(row: dict[str, Any]) -> str | None:
     """Return a human-readable exclusion reason if a 311 row fails eligibility."""
-    reasons: list[str] = []
-    prop_type = (row.get("property_type") or "").strip()
-    if prop_type != "Residential":
-        reasons.append(f"Non-residential property_type='{prop_type or 'Unknown'}'")
-
-    closed_date = row.get("closed_date")
-    status = (row.get("inspection_status") or "").strip()
-    if closed_date is not None:
-        reasons.append(f"Case closed on {closed_date} (status='{status}')")
-    elif status.lower().startswith("closed"):
-        reasons.append(f"Closed inspection_status='{status}'")
-
-    return "; ".join(reasons) if reasons else None
+    return classify_complaint_exclusion(row)
 
 
 def search_habitability_complaints(
@@ -217,30 +206,80 @@ def search_habitability_complaints(
     }
 
 
-def match_relief_programs_and_statutes(
-    has_open_habitability_case: bool,
-    is_residential_tenant: bool = True,
-) -> dict[str, Any]:
-    """Match local emergency rental relief programs and housing statutes for the metro.
+def get_applicable_statutes(include_byod_rules: bool = True) -> dict[str, Any]:
+    """Retrieve applicable housing statutes and verified operational rules from BigQuery.
 
-    Enforces structured eligibility flags (`requires_open_habitability_case` and
-    `residential_tenants_only`) from `rental_relief_program_bulletins` and
-    returns all local habitability, escrow, and anti-retaliation summaries from
-    `municipal_housing_ordinance_statutes`.
-
-    Args:
-        has_open_habitability_case: True if an open residential 311 or
-            code-enforcement habitability case was corroborated; False otherwise
-            (routes household to general stabilization funds).
-        is_residential_tenant: True for residential households; False for
-            commercial disputes.
-
-    Returns:
-        Eligible and ineligible relief programs (with reasons) plus local
-        housing statute citations and provenance.
+    Queries `municipal_housing_ordinance_statutes` and, if present in the
+    dataset, `byod_rules` (noting `verified_by_human` status).
     """
     client, cfg = _client_and_cfg()
+    statutes_sql = f"""
+    SELECT
+      statute_section_id,
+      metro_area,
+      jurisdiction,
+      code_citation,
+      ordinance_title,
+      raw_statute_text,
+      data_provenance
+    FROM `{cfg.fq_dataset}.municipal_housing_ordinance_statutes`
+    ORDER BY statute_section_id ASC
+    """
+    statutes = [_row_to_dict(r) for r in client.query(statutes_sql).result()]
 
+    byod_rules: list[dict[str, Any]] = []
+    if include_byod_rules:
+        byod_sql = f"""
+        SELECT
+          rule_id,
+          rule_title,
+          citation,
+          rule_text,
+          applies_when,
+          source_url,
+          verified_by_human,
+          data_provenance
+        FROM `{cfg.fq_dataset}.byod_rules`
+        ORDER BY rule_id ASC
+        """
+        try:
+            byod_rules = [_row_to_dict(r) for r in client.query(byod_sql).result()]
+        except Exception:  # noqa: BLE001
+            byod_rules = []
+
+    return {
+        "metro_area": cfg.metro_area,
+        "applicable_statutes": statutes,
+        "byod_operational_rules": byod_rules,
+        "evidentiary_note": (
+            "Statute citations apply to residential habitability and eviction defense; "
+            "100-block 311 records alone do not prove unit-level lease or inspection facts."
+        ),
+    }
+
+
+def evaluate_rental_relief_eligibility(
+    residential_status: str = "yes",
+    habitability_evidence: str = "unknown",
+    household_size: int | None = None,
+    annual_income_usd: float | None = None,
+    days_until_hearing: int | None = None,
+) -> dict[str, Any]:
+    """Retrieve real rental relief programs from BigQuery and run deterministic Track 2 screening.
+
+    Args:
+        residential_status: 'yes', 'no', or 'unknown'.
+        habitability_evidence: 'verified', 'missing', or 'unknown'.
+        household_size: Optional integer household size (never assumed).
+        annual_income_usd: Optional annual household income in USD (never assumed).
+        days_until_hearing: Optional days until scheduled court hearing.
+
+    Returns:
+        Programs grouped into `potential_matches`, `needs_more_information`, and
+        `does_not_match` with reasoning, missing information, `intake_url`s, and
+        alternative relief guidance when open habitability proof is missing.
+    """
+    client, cfg = _client_and_cfg()
     bulletins_sql = f"""
     SELECT
       bulletin_id,
@@ -256,88 +295,173 @@ def match_relief_programs_and_statutes(
       effective_date,
       data_provenance
     FROM `{cfg.fq_dataset}.rental_relief_program_bulletins`
-    ORDER BY requires_open_habitability_case DESC, program_name ASC
+    ORDER BY requires_open_habitability_case ASC, program_name ASC
     """
-
-    statutes_sql = f"""
-    SELECT
-      statute_section_id,
-      metro_area,
-      jurisdiction,
-      code_citation,
-      ordinance_title,
-      raw_statute_text,
-      data_provenance
-    FROM `{cfg.fq_dataset}.municipal_housing_ordinance_statutes`
-    ORDER BY statute_section_id ASC
-    """
-
     bulletins = [_row_to_dict(r) for r in client.query(bulletins_sql).result()]
-    statutes = [_row_to_dict(r) for r in client.query(statutes_sql).result()]
 
-    eligible_programs: list[dict[str, Any]] = []
-    ineligible_programs: list[dict[str, Any]] = []
+    potential_matches: list[dict[str, Any]] = []
+    needs_more_information: list[dict[str, Any]] = []
+    does_not_match: list[dict[str, Any]] = []
 
     for prog in bulletins:
-        blockers: list[str] = []
-        if prog.get("residential_tenants_only") and not is_residential_tenant:
-            blockers.append("Restricted to residential tenants only")
-        if prog.get("requires_open_habitability_case") and not has_open_habitability_case:
-            blockers.append(
-                "Requires an active, unclosed residential habitability complaint/case"
-            )
-
-        if blockers:
-            prog["ineligibility_reason"] = "; ".join(blockers)
-            ineligible_programs.append(prog)
+        screening = screen_relief_program_eligibility(
+            residential_status=residential_status,
+            habitability_evidence=habitability_evidence,
+            residential_tenants_only=bool(prog.get("residential_tenants_only")),
+            requires_open_habitability_case=bool(
+                prog.get("requires_open_habitability_case")
+            ),
+            household_size=household_size,
+            annual_income_usd=annual_income_usd,
+            raw_bulletin_text=str(prog.get("raw_bulletin_text") or ""),
+        )
+        enriched = {
+            **prog,
+            "eligibility_status": screening["status"],
+            "eligibility_reasoning": screening["reasons"],
+            "missing_information": screening["missing_information"],
+            "screening_note": screening["note"],
+        }
+        if screening["status"] == "Potential match":
+            potential_matches.append(enriched)
+        elif screening["status"] == "Needs more information":
+            needs_more_information.append(enriched)
         else:
-            eligible_programs.append(prog)
+            does_not_match.append(enriched)
+
+    hab_norm = (habitability_evidence or "unknown").lower().strip()
+    alternative_guidance = None
+    if hab_norm != "verified":
+        general_names = [
+            p["program_name"]
+            for p in (potential_matches + needs_more_information)
+            if not p.get("requires_open_habitability_case")
+        ]
+        alternative_guidance = (
+            "No verified open residential habitability complaint is on record. "
+            f"Prioritize general arrears/prevention programs ({', '.join(general_names) or 'none matched'}) "
+            "while helping the tenant file a 311 inspection request and gather photos, repair texts, "
+            "and rent ledgers to unlock habitability-contingent funds."
+        )
 
     return {
         "metro_area": cfg.metro_area,
+        "inputs": {
+            "residential_status": residential_status,
+            "habitability_evidence": habitability_evidence,
+            "household_size": household_size,
+            "annual_income_usd": annual_income_usd,
+            "days_until_hearing": days_until_hearing,
+        },
+        "potential_matches": potential_matches,
+        "needs_more_information": needs_more_information,
+        "does_not_match": does_not_match,
+        "alternative_relief_guidance": alternative_guidance,
+        "guardrail_note": (
+            "Preliminary eligibility screening only; never guarantee funding or legal outcomes. "
+            "Human counselor/attorney review required."
+        ),
+    }
+
+
+def match_relief_programs_and_statutes(
+    has_open_habitability_case: bool,
+    is_residential_tenant: bool = True,
+) -> dict[str, Any]:
+    """Match local emergency rental relief programs and housing statutes for the metro."""
+    relief = evaluate_rental_relief_eligibility(
+        residential_status="yes" if is_residential_tenant else "no",
+        habitability_evidence="verified" if has_open_habitability_case else "missing",
+    )
+    statutes_res = get_applicable_statutes(include_byod_rules=False)
+
+    eligible_programs = relief["potential_matches"]
+    ineligible_programs = []
+    for prog in relief["needs_more_information"] + relief["does_not_match"]:
+        reasons = prog.get("eligibility_reasoning") or prog.get("missing_information") or []
+        prog_copy = {**prog, "ineligibility_reason": "; ".join(reasons)}
+        ineligible_programs.append(prog_copy)
+
+    return {
+        "metro_area": relief["metro_area"],
         "inputs": {
             "has_open_habitability_case": has_open_habitability_case,
             "is_residential_tenant": is_residential_tenant,
         },
         "eligible_programs": eligible_programs,
         "ineligible_programs": ineligible_programs,
-        "applicable_statutes": statutes,
-        "fallback_guidance": (
-            None
-            if has_open_habitability_case
-            else (
-                "No open residential habitability case was corroborated yet. Prioritize "
-                "eligible general arrears funds (requires_open_habitability_case = FALSE) "
-                "while helping the tenant file a new 311 inspection request to unlock "
-                "habitability-contingent funds."
-            )
-        ),
+        "applicable_statutes": statutes_res["applicable_statutes"],
+        "fallback_guidance": relief["alternative_relief_guidance"],
     }
 
 
-def get_tract_displacement_context(
+def _fetch_byod_tract_insights(
+    client: bigquery.Client, cfg: AgentConfig, target_geoid: str
+) -> dict[str, Any] | None:
+    """Optionally enrich a tract with NYC BYOD HPD/PLUTO/CONH aggregates if loaded."""
+    if not target_geoid:
+        return None
+    sql = f"""
+    WITH hpd AS (
+      SELECT
+        LPAD(CAST(census_tract_geoid AS STRING), 11, '0') AS census_tract_geoid,
+        COUNT(*) AS byod_open_hpd_buildings,
+        SUM(COALESCE(open_c, 0)) AS byod_open_hpd_class_c,
+        SUM(COALESCE(open_rent_impairing, 0)) AS byod_open_rent_impairing
+      FROM `{cfg.fq_dataset}.byod_hpd_open_bldg`
+      WHERE LPAD(CAST(census_tract_geoid AS STRING), 11, '0') = @geoid
+      GROUP BY 1
+    ),
+    pluto AS (
+      SELECT
+        LPAD(CAST(h.census_tract_geoid AS STRING), 11, '0') AS census_tract_geoid,
+        ROUND(AVG(p.unitsres), 1) AS byod_avg_unitsres
+      FROM `{cfg.fq_dataset}.byod_hpd_open_bldg` AS h
+      INNER JOIN `{cfg.fq_dataset}.byod_pluto_residential_lots` AS p
+        ON LPAD(CAST(h.bbl AS STRING), 10, '0') = LPAD(CAST(p.bbl AS STRING), 10, '0')
+      WHERE LPAD(CAST(h.census_tract_geoid AS STRING), 11, '0') = @geoid
+      GROUP BY 1
+    ),
+    conh AS (
+      SELECT
+        LPAD(CAST(h.census_tract_geoid AS STRING), 11, '0') AS census_tract_geoid,
+        COUNT(DISTINCT c.bbl) AS byod_conh_buildings
+      FROM `{cfg.fq_dataset}.byod_hpd_open_bldg` AS h
+      INNER JOIN `{cfg.fq_dataset}.byod_hpd_conh` AS c
+        ON LPAD(CAST(h.bbl AS STRING), 10, '0') = LPAD(CAST(c.bbl AS STRING), 10, '0')
+      WHERE LPAD(CAST(h.census_tract_geoid AS STRING), 11, '0') = @geoid
+      GROUP BY 1
+    )
+    SELECT
+      h.byod_open_hpd_buildings,
+      h.byod_open_hpd_class_c,
+      h.byod_open_rent_impairing,
+      p.byod_avg_unitsres,
+      COALESCE(c.byod_conh_buildings, 0) AS byod_conh_buildings
+    FROM hpd AS h
+    LEFT JOIN pluto AS p USING (census_tract_geoid)
+    LEFT JOIN conh AS c USING (census_tract_geoid)
+    """
+    job_cfg = bigquery.QueryJobConfig(
+        query_parameters=[bigquery.ScalarQueryParameter("geoid", "STRING", target_geoid)]
+    )
+    try:
+        rows = [_row_to_dict(r) for r in client.query(sql, job_config=job_cfg).result()]
+        return rows[0] if rows else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def get_neighborhood_context(
     census_tract_geoid: str = "",
     limit: int = 10,
 ) -> dict[str, Any]:
-    """Fetch fan-out-safe rent burden, modeled annual eviction filings, and open 311 counts.
+    """Reusable Neighborhood Context skill/tool: rent burden, 311s, modeled filings, NYC baseline, and BYOD insights.
 
     Pre-aggregates `court_eviction_filings` across its 4 quarterly rows per
     tract before joining to `acs_tract_housing_tenure` and open residential 311
     counts—preventing the 4x join inflation trap. Deliberately excludes all
     `audit_*` demographic columns so protected attributes never enter triage.
-
-    Args:
-        census_tract_geoid: Optional 11-character census tract GEOID string.
-            When provided, returns that tract alongside metro-wide baselines.
-            When empty, returns the top compounding hotspot tracts and top
-            "silent distress" tracts (high filings, <= 1 open residential 311).
-        limit: Maximum rows to return in metro-wide hotspot/silent-distress
-            views (clamped to 1..25; default 10).
-
-    Returns:
-        Tract-level displacement context, metro baseline comparison, and
-        explicit provenance labels distinguishing real ACS/311 data from
-        `[Modeled]` eviction filings.
     """
     client, cfg = _client_and_cfg()
     target_geoid = _normalize_geoid(census_tract_geoid)
@@ -438,12 +562,20 @@ def get_tract_displacement_context(
             ]
         )
         matches = [_row_to_dict(r) for r in client.query(tract_sql, job_config=job_cfg).result()]
+        byod_insights = _fetch_byod_tract_insights(client, cfg, target_geoid)
+        tract_row = matches[0] if matches else None
+        if tract_row and byod_insights:
+            tract_row = {**tract_row, **byod_insights}
         return {
             "metro_area": cfg.metro_area,
             "requested_tract_geoid": target_geoid,
-            "tract": matches[0] if matches else None,
+            "tract": tract_row,
+            "byod_insights": byod_insights,
             "metro_baseline": baseline,
             "data_provenance": provenance,
+            "neighborhood_caveat": (
+                "Neighborhood-level context is not proof of individual household circumstances."
+            ),
         }
 
     hotspots_sql = (
@@ -476,7 +608,18 @@ def get_tract_displacement_context(
         "compounding_hotspots": hotspots,
         "silent_distress_tracts": silent,
         "data_provenance": provenance,
+        "neighborhood_caveat": (
+            "Neighborhood-level context is not proof of individual household circumstances."
+        ),
     }
+
+
+def get_tract_displacement_context(
+    census_tract_geoid: str = "",
+    limit: int = 10,
+) -> dict[str, Any]:
+    """Alias for `get_neighborhood_context` preserved for frontend activity labels."""
+    return get_neighborhood_context(census_tract_geoid=census_tract_geoid, limit=limit)
 
 
 def run_post_output_equity_audit(selected_tract_geoids: list[str]) -> dict[str, Any]:
@@ -668,10 +811,7 @@ _HAZARD_CATALOG: list[tuple[str, str, tuple[str, ...], list[str]]] = [
 
 
 def _scrub_public_311_text(text: str) -> str:
-    cleaned = _PII_NAME_RE.sub(r"\1[REDACTED NAME]", text)
-    cleaned = _PII_UNIT_RE.sub(r"\1 [REDACTED UNIT]", cleaned)
-    cleaned = _PII_PHONE_RE.sub("[REDACTED PHONE]", cleaned)
-    return cleaned.strip()
+    return scrub_public_311_text(text)
 
 
 def draft_311_inspection_packet(

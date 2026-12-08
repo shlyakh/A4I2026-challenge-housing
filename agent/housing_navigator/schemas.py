@@ -64,18 +64,38 @@ class ReliefProgramMatch(BaseModel):
     requires_open_habitability_case: bool = Field(
         description="True if this fund requires an open residential habitability case."
     )
+    eligibility_status: str = Field(
+        default="Potential match",
+        description="Deterministic Track 2 status: 'Potential match', 'Needs more information', or 'Does not match'.",
+    )
     fit_summary: str = Field(
         description="One active-voice sentence explaining why this household qualifies today."
+    )
+    missing_information: list[str] = Field(
+        default_factory=list,
+        description="Any remaining household/income/document facts needed to confirm full eligibility.",
     )
     intake_url: str = Field(description="Application or referral URL from the bulletin.")
 
 
 class IneligibleReliefProgram(BaseModel):
-    """A local relief program the household does not currently qualify for."""
+    """A local relief program the household does not currently qualify for or needs more info for."""
 
     program_name: str = Field(description="Official relief program name.")
+    eligibility_status: str = Field(
+        default="Does not match",
+        description="Deterministic Track 2 status: 'Does not match' or 'Needs more information'.",
+    )
     reason: str = Field(
-        description="Why ineligible today and what proof (e.g., open 311 case) would unlock it."
+        description="Why ineligible or incomplete today and what proof (e.g., open 311 case) would unlock it."
+    )
+    missing_information: list[str] = Field(
+        default_factory=list,
+        description="Missing household or habitability evidence items.",
+    )
+    intake_url: str = Field(
+        default="",
+        description="Application or referral URL from the bulletin, if applicable.",
     )
 
 
@@ -114,6 +134,22 @@ class TractContext(BaseModel):
     metro_comparison: str = Field(
         default="",
         description="One concise sentence comparing this tract against the metro baseline.",
+    )
+    byod_open_hpd_buildings: Optional[int] = Field(
+        default=None,
+        description="Count of buildings with open HPD violations in this tract from BYOD data, if available.",
+    )
+    byod_open_hpd_class_c: Optional[int] = Field(
+        default=None,
+        description="Sum of open Class C HPD violations in this tract from BYOD data, if available.",
+    )
+    byod_conh_buildings: Optional[int] = Field(
+        default=None,
+        description="Count of CONH pilot buildings in this tract from BYOD data, if available.",
+    )
+    byod_avg_unitsres: Optional[float] = Field(
+        default=None,
+        description="Average residential units per multifamily lot in this tract from BYOD PLUTO, if available.",
     )
     provenance_badge: str = Field(
         default="ACS & 311: Real Public Data | Eviction Filings: [Modeled]",
@@ -155,6 +191,14 @@ class TriageDetails(BaseModel):
     tract_context: Optional[TractContext] = Field(
         default=None,
         description="Fan-out-safe neighborhood rent burden and [Modeled] eviction context.",
+    )
+    missing_evidence_guidance: Optional[str] = Field(
+        default=None,
+        description="Alternative documentation, 311 inspection guidance, and non-habitability relief options when open 311 proof is missing.",
+    )
+    personalized_action_plan: list[str] = Field(
+        default_factory=list,
+        description="Practical, prioritized next steps (documents, applications, deadlines, legal-aid follow-up).",
     )
     evidentiary_boundary: str = Field(
         default=(

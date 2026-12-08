@@ -1,0 +1,44 @@
+# Validates formatting, syntax, and execution plan for Terraform infrastructure.
+# Recommended trigger: Pull Requests targeting main (includedFiles: infra/terraform/**)
+# Manual run:
+#   gcloud builds submit --config=cloudbuild/infra-plan.yaml .
+
+substitutions:
+  _REGION: us-central1
+  _TF_VERSION: "1.9.8"
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: terraform-fmt
+    name: hashicorp/terraform:${_TF_VERSION}
+    dir: infra/terraform
+    args:
+      - fmt
+      - -check
+      - -recursive
+
+  - id: terraform-init
+    name: hashicorp/terraform:${_TF_VERSION}
+    dir: infra/terraform
+    args:
+      - init
+      - -input=false
+      - -backend-config=bucket=${PROJECT_ID}-tfstate
+
+  - id: terraform-validate
+    name: hashicorp/terraform:${_TF_VERSION}
+    dir: infra/terraform
+    args:
+      - validate
+
+  - id: terraform-plan
+    name: hashicorp/terraform:${_TF_VERSION}
+    dir: infra/terraform
+    args:
+      - plan
+      - -input=false
+      - -no-color
+      - -var=project_id=${PROJECT_ID}
+      - -var=region=${_REGION}

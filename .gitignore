@@ -21,7 +21,9 @@ credentials.json
 .DS_Store
 Thumbs.db
 
-# Ad-hoc scratch exports (keep starter data/*.parquet tracked)
+# Ad-hoc scratch exports (keep starter data/, data_nyc/, and aggregated data_nyc_byod/ tracked)
 *.parquet
 !data/*.parquet
+!data_nyc/*.parquet
+!data_nyc_byod/*.parquet
 *.csv.gz

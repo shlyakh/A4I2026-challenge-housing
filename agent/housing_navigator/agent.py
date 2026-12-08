@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
@@ -17,10 +19,14 @@ from .tools import (
     search_habitability_complaints,
 )
 
-# Load local agent/.env if present (safe no-op in Cloud Run / Agent Runtime).
-load_dotenv()
+# Load .env from agent/.env and housing_navigator/.env if present (safe no-op on Cloud Run).
+_PKG_DIR = Path(__file__).resolve().parent
+load_dotenv(_PKG_DIR.parent / ".env")
+load_dotenv(_PKG_DIR / ".env")
 
 _cfg = load_config()
+# Ensure google-genai Vertex AI client picks up the configured global location.
+os.environ.setdefault("GOOGLE_CLOUD_LOCATION", _cfg.vertex_location)
 
 _tools: list[Any] = [
     search_habitability_complaints,

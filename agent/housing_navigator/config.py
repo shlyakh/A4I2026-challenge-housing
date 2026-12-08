@@ -56,10 +56,10 @@ def load_config() -> AgentConfig:
         project_id=project_id,
         dataset=os.getenv("A4I_DATASET", "a4i_housing").strip(),
         bq_location=os.getenv("A4I_LOCATION", "US").strip(),
-        vertex_location=os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1").strip(),
+        vertex_location=os.getenv("GOOGLE_CLOUD_LOCATION", "global").strip(),
         vertex_connection=os.getenv("A4I_VERTEX_CONNECTION", "us.a4i-vertex").strip(),
         embedding_model=os.getenv("A4I_EMBEDDING_MODEL", "gemini-embedding-2").strip(),
-        gemini_model=os.getenv("GOOGLE_GENAI_MODEL", "gemini-2.5-flash").strip(),
+        gemini_model=os.getenv("GOOGLE_GENAI_MODEL", "gemini-3.8-flash").strip(),
         metro_area=os.getenv("A4I_METRO", "San Francisco").strip(),
         enable_bigquery_mcp=_parse_bool(os.getenv("ENABLE_BIGQUERY_MCP"), default=True),
         bigquery_mcp_url=os.getenv(

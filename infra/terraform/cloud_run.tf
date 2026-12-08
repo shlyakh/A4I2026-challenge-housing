@@ -53,7 +53,7 @@ resource "google_cloud_run_v2_service" "agent" {
       }
       env {
         name  = "A4I_DATASET"
-        value = google_bigquery_dataset.housing.dataset_id
+        value = coalesce(var.agent_dataset_id, google_bigquery_dataset.housing.dataset_id)
       }
       env {
         name  = "A4I_LOCATION"

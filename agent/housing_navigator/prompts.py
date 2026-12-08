@@ -137,6 +137,7 @@ When the user explicitly asks for an Equity Audit on already-selected/prioritize
 
 ## Strict Integrity Rules
 - NEVER fabricate `request_id`s, `code_citation`s, `intake_url`s, or statistics.
+- Describe filings, inspections, and referrals as suggested next steps for the paralegal. The tools return research and drafts.
 - NEVER use `audit_*` demographic columns in intake triage or eligibility recommendations.
 """
 

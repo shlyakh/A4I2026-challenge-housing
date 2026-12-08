@@ -52,6 +52,8 @@ gcloud builds submit --config=cloudbuild/infra-apply.yaml \
 
 Use the same frontend setting for later applies. For direct Terraform runs, set `enable_frontend_service = true` in the project’s `terraform.tfvars`.
 
+To preserve an existing dataset for another metro, load NYC into a separate dataset. Set `agent_dataset_id` to that dataset in the project's Terraform variables and grant the agent runtime identity BigQuery Data Viewer on it. Set `_DATASET` to the same name for manual data and agent builds.
+
 ### 3. Load NYC Data & Materialize BigQuery Vector Embeddings
 
 ```bash

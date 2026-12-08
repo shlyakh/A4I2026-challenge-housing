@@ -45,6 +45,12 @@ variable "bq_dataset_id" {
   default     = "a4i_housing"
 }
 
+variable "agent_dataset_id" {
+  description = "Existing BigQuery dataset for agent retrieval. Defaults to the dataset provisioned here."
+  type        = string
+  default     = null
+}
+
 variable "bq_connection_id" {
   description = "BigQuery CLOUD_RESOURCE connection ID for Vertex AI AI.EMBED calls."
   type        = string

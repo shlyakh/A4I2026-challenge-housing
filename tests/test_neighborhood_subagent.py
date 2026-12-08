@@ -59,17 +59,27 @@ class TestNeighborhoodSubagentTools(unittest.TestCase):
 
     def test_proximity_report_pii_decoy_and_audit_guardrails(self):
         res = resolve_nyc_address("231 Echo Place, Bronx")
-        report = get_neighborhood_and_proximity_report(res["latitude"], res["longitude"])
+        report = get_neighborhood_and_proximity_report(
+            res["latitude"], res["longitude"], coarsened_label=res["coarsened_query"], focus_mode="address"
+        )
 
         self.assertEqual(report["backend"], "local_parquet")
+        self.assertEqual(report["focus_mode"], "address")
         self.assertEqual(report["evidence_boundary"], EVIDENCE_BOUNDARY)
-        self.assertIsNotNone(report["neighborhood"])
-        self.assertGreater(report["neighborhood"]["hpd_buildings_with_open_viols"], 0)
+        # In address focus mode, general NTA-wide totals are omitted
+        self.assertNotIn("hpd_buildings_with_open_viols", report["neighborhood"])
         self.assertGreater(report["same_block_proximity"]["hpd_buildings"], 0)
         self.assertGreaterEqual(
             report["wider_area_proximity"]["hpd_buildings"],
             report["same_block_proximity"]["hpd_buildings"],
         )
+        # Top nearby violations list includes distance_m and coarsened block_address
+        self.assertGreater(len(report["top_nearby_violations"]), 0)
+        first = report["top_nearby_violations"][0]
+        self.assertIn("distance_m", first)
+        self.assertIn("block_address", first)
+        self.assertIn("mode=address", report["map_url"])
+        self.assertIn("nearby=", report["map_url"])
 
         # Verify zero DECOY-* IDs and zero audit_* keys anywhere in the payload
         serialized = json.dumps(report)
@@ -79,7 +89,10 @@ class TestNeighborhoodSubagentTools(unittest.TestCase):
     def test_staten_island_report_has_live_hpd_buildings(self):
         si = resolve_nyc_address("St. George-New Brighton", borough="Staten Island")
         report = get_neighborhood_and_proximity_report(
-            si["latitude"], si["longitude"], coarsened_label="231 Echo Place Apt 4B, Bronx"
+            si["latitude"],
+            si["longitude"],
+            coarsened_label="231 Echo Place Apt 4B, Bronx",
+            focus_mode="neighborhood",
         )
         self.assertEqual(report["neighborhood"]["borough"], "Staten Island")
         self.assertGreater(report["neighborhood"]["hpd_buildings_with_open_viols"], 0)

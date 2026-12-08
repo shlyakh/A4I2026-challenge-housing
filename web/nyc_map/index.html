@@ -106,8 +106,27 @@
         </div>
       </div>
 
-      <!-- Right Sidebar: Detail + Leaderboard -->
+      <!-- Right Sidebar: Address Focus OR General Neighborhood Detail + Leaderboard -->
       <div class="lg:col-span-4 space-y-3 flex flex-col">
+        <!-- Focused Address Proximity Card (shown when viewing a specific chat address) -->
+        <div id="addressCard" class="hidden bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2.5">
+          <div class="flex items-start justify-between gap-2 border-b border-[var(--border)] pb-2">
+            <div>
+              <div class="text-xs uppercase tracking-wide font-semibold" style="color:#10b981;">Focused Address Proximity</div>
+              <div id="aLabel" class="text-sm font-semibold mt-0.5">—</div>
+              <div id="aSub" class="text-xs text-[var(--muted-foreground)]">Zoomed to 120m same-block &amp; 400m radius</div>
+            </div>
+            <button id="exitAddressMode" class="text-xs px-2 py-1 rounded border border-[var(--border)] hover:opacity-80 whitespace-nowrap">All NYC</button>
+          </div>
+          <div>
+            <div class="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)] mb-1.5">Top Nearby Open Violations (Distance from Building)</div>
+            <div id="nearbyList" class="space-y-1.5 max-h-[420px] overflow-y-auto pr-1 text-xs"></div>
+          </div>
+          <div class="p-2 rounded bg-[var(--background)] border border-[var(--border)] text-xs text-[var(--muted-foreground)]">
+            Building and 100-block public records corroborate nearby conditions; they do not prove conditions inside a specific apartment.
+          </div>
+        </div>
+
         <!-- Selected Neighborhood Card -->
         <div id="detailCard" class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2.5">
           <div class="flex items-start justify-between gap-2 border-b border-[var(--border)] pb-2">
@@ -150,7 +169,7 @@
         </div>
 
         <!-- Top Neighborhoods Leaderboard -->
-        <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 flex-1 flex flex-col min-h-0">
+        <div id="leaderboardCard" class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 flex-1 flex flex-col min-h-0">
           <div class="flex items-center justify-between pb-2 mb-2 border-b border-[var(--border)]">
             <h2 class="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">Top Neighborhoods</h2>
             <span id="rankCount" class="text-xs text-[var(--muted-foreground)]"></span>
@@ -207,7 +226,8 @@
       search: '',
       selectedId: null,
       show311: false,
-      chatPin: null, // { lat, lon, label, r1: 120, r2: 400 }
+      chatPin: null, // { lat, lon, label, r1: 120, r2: 400, mode: "address" }
+      nearbyViolations: [],
       vb: { x: 0, y: 0, w: W, h: H },
     };
 
@@ -218,7 +238,7 @@
 
     function zoomToPoint(lon, lat, spanW = 140) {
       const [px, py] = proj(lon, lat);
-      const nw = Math.max(90, Math.min(W, spanW));
+      const nw = Math.max(35, Math.min(W, spanW));
       const nh = nw * (H / W);
       state.vb = {
         x: Math.max(0, Math.min(W - nw, px - nw / 2)),
@@ -344,6 +364,12 @@
         html += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4.8" fill="#10b981" stroke="#ffffff" stroke-width="1.6" />`;
         html += `<rect x="${(cx + 8).toFixed(1)}" y="${(cy - 11).toFixed(1)}" rx="3" ry="3" width="${Math.min(220, lbl.length * 5.6 + 14).toFixed(0)}" height="18" fill="var(--card)" fill-opacity="0.94" stroke="#10b981" stroke-width="1" />`;
         html += `<text x="${(cx + 14).toFixed(1)}" y="${(cy + 1).toFixed(1)}" font-size="9.5" font-weight="600" fill="var(--foreground)">${lbl}</text>`;
+        for (const nv of (state.nearbyViolations || [])) {
+          if (nv.la == null || nv.lo == null) continue;
+          const [nx, ny] = proj(nv.lo, nv.la);
+          const nlbl = (nv.a || 'Nearby block').replace(/[<>&"]/g, '');
+          html += `<circle cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="2.6" fill="#f59e0b" stroke="#0f172a" stroke-width="0.7"><title>${nlbl} · ${nv.d}m away · ${nv.c} Class C, ${nv.b} Class B</title></circle>`;
+        }
         html += '</g>';
       }
       svg.innerHTML = html;
@@ -408,7 +434,7 @@
 
     // Zoom & Pan
     function zoomBy(factor, cx = state.vb.x + state.vb.w / 2, cy = state.vb.y + state.vb.h / 2) {
-      const nw = Math.max(120, Math.min(W, state.vb.w * factor));
+      const nw = Math.max(35, Math.min(W, state.vb.w * factor));
       const nh = nw * (H / W);
       state.vb.x = cx - (cx - state.vb.x) * (nw / state.vb.w);
       state.vb.y = cy - (cy - state.vb.y) * (nh / state.vb.h);
@@ -453,6 +479,15 @@
     document.querySelectorAll('.boro-btn').forEach(b => {
       b.addEventListener('click', () => { state.boro = b.dataset.boro; render(); });
     });
+    document.getElementById('exitAddressMode').addEventListener('click', () => {
+      state.chatPin = null;
+      state.nearbyViolations = [];
+      state.vb = { x: 0, y: 0, w: W, h: H };
+      document.getElementById('addressCard').classList.add('hidden');
+      document.getElementById('detailCard').classList.remove('hidden');
+      document.getElementById('leaderboardCard').classList.remove('hidden');
+      render();
+    });
     window.addEventListener('themechange', render);
     document.getElementById('toggleTheme').addEventListener('click', ev => {
       document.documentElement.classList.toggle('light');
@@ -476,14 +511,48 @@
       }
       const lat = parseFloat(p.lat), lon = parseFloat(p.lon);
       if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
+        const mode = p.mode || 'address';
         state.chatPin = {
           lat,
           lon,
           label: p.label || 'Chat Address',
           r1: parseInt(p.r1 || '120', 10) || 120,
           r2: parseInt(p.r2 || '400', 10) || 400,
+          mode,
         };
-        zoomToPoint(lon, lat, 130);
+        let parsedNearby = [];
+        if (Array.isArray(p.nearby)) parsedNearby = p.nearby;
+        else if (typeof p.nearby === 'string' && p.nearby.trim()) {
+          try { parsedNearby = JSON.parse(p.nearby); } catch (_) {}
+        }
+        state.nearbyViolations = parsedNearby;
+        zoomToPoint(lon, lat, mode === 'address' ? 52 : 130);
+
+        if (mode === 'address') {
+          document.getElementById('detailCard').classList.add('hidden');
+          document.getElementById('leaderboardCard').classList.add('hidden');
+          document.getElementById('addressCard').classList.remove('hidden');
+          document.getElementById('aLabel').textContent = state.chatPin.label;
+          document.getElementById('aSub').textContent =
+            `Zoomed to ${state.chatPin.r1}m same-block & ${state.chatPin.r2}m radius` +
+            (p.nta && byId[p.nta] ? ` · ${byId[p.nta].label}, ${byId[p.nta].boro}` : '');
+          const nl = document.getElementById('nearbyList');
+          if (parsedNearby.length) {
+            nl.innerHTML = parsedNearby.map((v, i) => `
+              <div class="p-2 rounded bg-[var(--background)] border border-[var(--border)] flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="font-medium truncate">${i + 1}. ${(v.a || 'Nearby block').replace(/[<>&]/g, '')}</div>
+                  <div class="text-[var(--muted-foreground)] mt-0.5">
+                    Class C: <strong>${v.c ?? 0}</strong> · Class B: <strong>${v.b ?? 0}</strong> · Heat: <strong>${v.h ?? 0}</strong>${v.ri ? ` · 6m+ RI: <strong>${v.ri}</strong>` : ''}
+                  </div>
+                </div>
+                <span class="font-mono tabular-nums font-semibold whitespace-nowrap px-1.5 py-0.5 rounded border border-[var(--border)]" style="color:#10b981;">${v.d} m</span>
+              </div>
+            `).join('');
+          } else {
+            nl.innerHTML = '<div class="text-[var(--muted-foreground)]">No nearby violation list passed in URL. Click any neighborhood or pass &amp;nearby=[...] from the agent.</div>';
+          }
+        }
       }
       render();
     }
@@ -507,6 +576,8 @@
         r2: qs.get('r2') || '400',
         metric: qs.get('metric') || '',
         pins: qs.get('pins') || '1',
+        mode: qs.get('mode') || 'address',
+        nearby: qs.get('nearby') || '',
       });
     } else {
       const topInit = DATA.ntas.sort((a, b) => b.m.open_c - a.m.open_c)[0];

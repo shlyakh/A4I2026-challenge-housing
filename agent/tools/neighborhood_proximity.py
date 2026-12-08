@@ -602,7 +602,58 @@ def resolve_nyc_address(address_or_neighborhood: str, borough: str = "") -> dict
     }
 
 
-def _report_from_bigquery(lat: float, lon: float, radius_m: int, wider_radius_m: int) -> dict[str, Any]:
+def build_map_url(
+    lat: float,
+    lon: float,
+    coarsened_label: str = "",
+    nta2020: str | None = None,
+    radius_m: int = 120,
+    wider_radius_m: int = 400,
+    metric: str = "open_c",
+    show_311_pins: bool = True,
+    focus_mode: str = "address",
+    top_nearby: list[dict[str, Any]] | None = None,
+) -> str:
+    """Build a PII-safe deep-link URL to the NYC neighborhood map focused on a chat address."""
+    base = os.environ.get("A4I_MAP_BASE_URL", "http://localhost:8080").rstrip("/")
+    safe_label = coarsen_user_address(coarsened_label) if coarsened_label else "Chat Location"
+    params = {
+        "lat": f"{float(lat):.6f}",
+        "lon": f"{float(lon):.6f}",
+        "label": safe_label,
+        "r1": str(int(radius_m)),
+        "r2": str(int(wider_radius_m)),
+        "metric": metric,
+        "pins": "1" if show_311_pins else "0",
+        "mode": focus_mode,
+    }
+    if nta2020:
+        params["nta"] = nta2020
+    if top_nearby:
+        compact = [
+            {
+                "a": r.get("block_address") or "Nearby block",
+                "d": r.get("distance_m"),
+                "c": r.get("open_c", 0),
+                "b": r.get("open_b", 0),
+                "h": r.get("open_heat_hotwater", 0),
+                "ri": r.get("open_rent_impairing_6m_plus", 0),
+                "la": round(float(r["latitude"]), 5) if r.get("latitude") is not None else None,
+                "lo": round(float(r["longitude"]), 5) if r.get("longitude") is not None else None,
+            }
+            for r in top_nearby[:8]
+        ]
+        params["nearby"] = json.dumps(compact, separators=(",", ":"))
+    return f"{base}/?{urllib.parse.urlencode(params)}"
+
+
+def _report_from_bigquery(
+    lat: float,
+    lon: float,
+    radius_m: int,
+    wider_radius_m: int,
+    focus_mode: str = "address",
+) -> dict[str, Any]:
     from google.cloud import bigquery
 
     project = os.environ.get("GOOGLE_CLOUD_PROJECT") or bigquery.Client().project
@@ -623,7 +674,12 @@ def _report_from_bigquery(lat: float, lon: float, radius_m: int, wider_radius_m:
         LIMIT 1
     """
     nta_rows = list(client.query(nta_sql, job_config=bigquery.QueryJobConfig(query_parameters=params)).result())
-    nta_dict = dict(nta_rows[0].items()) if nta_rows else None
+    nta_full = dict(nta_rows[0].items()) if nta_rows else None
+    nta_out = (
+        {"nta2020": nta_full.get("nta2020"), "nta_label": nta_full.get("nta_label"), "borough": nta_full.get("borough")}
+        if (nta_full and focus_mode == "address")
+        else nta_full
+    )
 
     prox_sql = f"""
         SELECT
@@ -645,40 +701,40 @@ def _report_from_bigquery(lat: float, lon: float, radius_m: int, wider_radius_m:
     if prox_row.get("latest_nov_date"):
         prox_row["latest_nov_date"] = str(prox_row["latest_nov_date"])
 
+    top_sql = f"""
+        SELECT
+          ROUND(ST_DISTANCE(b.bldg_geom, ST_GEOGPOINT(@lon, @lat)), 1) AS distance_m,
+          b.block_address,
+          b.open_c,
+          b.open_b,
+          b.open_rent_impairing_6m_plus,
+          b.open_heat_hotwater,
+          b.unitsres,
+          b.open_bc_per_unit,
+          (c.bbl IS NOT NULL) AS in_conh_pilot,
+          CAST(b.latest_nov_date AS STRING) AS latest_nov_date,
+          b.latitude,
+          b.longitude
+        FROM `{project}.{dataset}.byod_hpd_open_bldg` b
+        LEFT JOIN `{project}.{dataset}.byod_hpd_conh` c USING (bbl)
+        WHERE ST_DWITHIN(b.bldg_geom, ST_GEOGPOINT(@lon, @lat), @r2)
+        ORDER BY b.open_c DESC, b.open_b DESC, distance_m ASC
+        LIMIT 8
+    """
+    top_nearby = [
+        dict(r.items())
+        for r in client.query(top_sql, job_config=bigquery.QueryJobConfig(query_parameters=params)).result()
+    ]
+
     return {
         "backend": "bigquery",
+        "focus_mode": focus_mode,
         "query_point": {"latitude": lat, "longitude": lon, "radius_m": radius_m, "wider_radius_m": wider_radius_m},
-        "neighborhood": nta_dict,
+        "neighborhood": nta_out,
         "proximity": prox_row,
+        "top_nearby_violations": top_nearby,
         "evidence_boundary": EVIDENCE_BOUNDARY,
     }
-
-
-def build_map_url(
-    lat: float,
-    lon: float,
-    coarsened_label: str = "",
-    nta2020: str | None = None,
-    radius_m: int = 120,
-    wider_radius_m: int = 400,
-    metric: str = "open_c",
-    show_311_pins: bool = True,
-) -> str:
-    """Build a PII-safe deep-link URL to the NYC neighborhood map focused on a chat address."""
-    base = os.environ.get("A4I_MAP_BASE_URL", "http://localhost:8080").rstrip("/")
-    safe_label = coarsen_user_address(coarsened_label) if coarsened_label else "Chat Location"
-    params = {
-        "lat": f"{float(lat):.6f}",
-        "lon": f"{float(lon):.6f}",
-        "label": safe_label,
-        "r1": str(int(radius_m)),
-        "r2": str(int(wider_radius_m)),
-        "metric": metric,
-        "pins": "1" if show_311_pins else "0",
-    }
-    if nta2020:
-        params["nta"] = nta2020
-    return f"{base}/?{urllib.parse.urlencode(params)}"
 
 
 def get_neighborhood_and_proximity_report(
@@ -687,15 +743,21 @@ def get_neighborhood_and_proximity_report(
     radius_m: int = 120,
     wider_radius_m: int = 400,
     coarsened_label: str = "",
+    focus_mode: str = "address",
 ) -> dict[str, Any]:
-    """Return 2020 NTA neighborhood housing risk + same-block (120m) & 5-min walk (400m) proximity stats, plus a clickable map_url.
+    """Return proximity stats + top nearby violations with distances, plus a zoomed-in map_url.
 
-    Aggregated at building / 100-block / NTA level: zero unit numbers, zero names, zero audit_* fields.
+    When focus_mode='address' (default for a specific street address/block), omits general
+    NTA-wide totals and focuses on the queried building's 120m/400m proximity and top nearby
+    open violations with distances. Use focus_mode='neighborhood' for general NTA overviews.
     """
     if _use_bigquery():
-        report = _report_from_bigquery(lat, lon, radius_m, wider_radius_m)
+        report = _report_from_bigquery(lat, lon, radius_m, wider_radius_m, focus_mode=focus_mode)
         nta_code = (report.get("neighborhood") or {}).get("nta2020")
-        report["map_url"] = build_map_url(lat, lon, coarsened_label, nta_code, radius_m, wider_radius_m)
+        report["map_url"] = build_map_url(
+            lat, lon, coarsened_label, nta_code, radius_m, wider_radius_m,
+            focus_mode=focus_mode, top_nearby=report.get("top_nearby_violations"),
+        )
         return report
 
     idx = _load_local_index()
@@ -704,30 +766,37 @@ def get_neighborhood_and_proximity_report(
 
     neighborhood = None
     if nta_meta:
-        st = idx["nta_stats"][nta_id]
-        bc_total = st["open_b_total"] + st["open_c_total"]
-        bc_per_100 = round(100.0 * bc_total / st["hpd_matched_pluto_units"], 2) if st["hpd_matched_pluto_units"] else None
-        srb_pct = round(100.0 * st["starter_severe_rb_hh"] / st["starter_renter_units"], 1) if st["starter_renter_units"] else None
-        ev_1k = round(1000.0 * st["starter_annual_evictions"] / st["starter_renter_units"], 1) if st["starter_renter_units"] else None
-        neighborhood = {
-            "nta2020": nta_meta["nta2020"],
-            "nta_label": nta_meta["nta_label"],
-            "cdta2020": nta_meta["cdta2020"],
-            "cdta_label": nta_meta["cdta_label"],
-            "borough": nta_meta["borough"],
-            "hpd_buildings_with_open_viols": st["hpd_buildings_with_open_viols"],
-            "open_b_total": st["open_b_total"],
-            "open_c_total": st["open_c_total"],
-            "open_bc_per_100_units": bc_per_100,
-            "open_rent_impairing_6m_plus_total": st["open_rent_impairing_6m_plus_total"],
-            "open_heat_hotwater_total": st["open_heat_hotwater_total"],
-            "conh_pilot_buildings": st["conh_pilot_buildings"],
-            "likely_rent_stabilized_bldgs": st["likely_rent_stabilized_bldgs"],
-            "starter_tracts_in_nta": st["starter_tracts_in_nta"],
-            "starter_severe_rent_burden_pct": srb_pct,
-            "starter_evictions_per_1k_renters": ev_1k,
-            "starter_open_311": st["starter_open_311"],
-        }
+        if focus_mode == "address":
+            neighborhood = {
+                "nta2020": nta_meta["nta2020"],
+                "nta_label": nta_meta["nta_label"],
+                "borough": nta_meta["borough"],
+            }
+        else:
+            st = idx["nta_stats"][nta_id]
+            bc_total = st["open_b_total"] + st["open_c_total"]
+            bc_per_100 = round(100.0 * bc_total / st["hpd_matched_pluto_units"], 2) if st["hpd_matched_pluto_units"] else None
+            srb_pct = round(100.0 * st["starter_severe_rb_hh"] / st["starter_renter_units"], 1) if st["starter_renter_units"] else None
+            ev_1k = round(1000.0 * st["starter_annual_evictions"] / st["starter_renter_units"], 1) if st["starter_renter_units"] else None
+            neighborhood = {
+                "nta2020": nta_meta["nta2020"],
+                "nta_label": nta_meta["nta_label"],
+                "cdta2020": nta_meta["cdta2020"],
+                "cdta_label": nta_meta["cdta_label"],
+                "borough": nta_meta["borough"],
+                "hpd_buildings_with_open_viols": st["hpd_buildings_with_open_viols"],
+                "open_b_total": st["open_b_total"],
+                "open_c_total": st["open_c_total"],
+                "open_bc_per_100_units": bc_per_100,
+                "open_rent_impairing_6m_plus_total": st["open_rent_impairing_6m_plus_total"],
+                "open_heat_hotwater_total": st["open_heat_hotwater_total"],
+                "conh_pilot_buildings": st["conh_pilot_buildings"],
+                "likely_rent_stabilized_bldgs": st["likely_rent_stabilized_bldgs"],
+                "starter_tracts_in_nta": st["starter_tracts_in_nta"],
+                "starter_severe_rent_burden_pct": srb_pct,
+                "starter_evictions_per_1k_renters": ev_1k,
+                "starter_open_311": st["starter_open_311"],
+            }
 
     # Spatial proximity scan on 0.005° grid (~400-550m cells)
     max_r = max(radius_m, wider_radius_m)
@@ -771,19 +840,25 @@ def get_neighborhood_and_proximity_report(
                             bucket["latest_nov_date"] is None or row["latest_nov_date"] > bucket["latest_nov_date"]
                         ):
                             bucket["latest_nov_date"] = row["latest_nov_date"]
-                if d_m <= radius_m:
+                if d_m <= wider_radius_m:
+                    bc_per_u = round((row["open_b"] + row["open_c"]) / row["unitsres"], 3) if row["unitsres"] else None
                     top_nearby.append({
                         "distance_m": round(d_m, 1),
                         "block_address": row["block_address"],
-                        "open_b": row["open_b"],
                         "open_c": row["open_c"],
+                        "open_b": row["open_b"],
                         "open_rent_impairing_6m_plus": row["open_rent_impairing_6m_plus"],
                         "open_heat_hotwater": row["open_heat_hotwater"],
                         "unitsres": row["unitsres"],
+                        "open_bc_per_unit": bc_per_u,
                         "in_conh_pilot": row["in_conh_pilot"],
+                        "latest_nov_date": row["latest_nov_date"],
+                        "latitude": row["lat"],
+                        "longitude": row["lon"],
                     })
 
     top_nearby.sort(key=lambda x: (-x["open_c"], -x["open_b"], x["distance_m"]))
+    top_nearby_out = top_nearby[:8]
 
     nearby_311 = []
     for c in idx["active_311"]:
@@ -800,12 +875,16 @@ def get_neighborhood_and_proximity_report(
 
     return {
         "backend": "local_parquet",
+        "focus_mode": focus_mode,
         "query_point": {"latitude": lat, "longitude": lon, "radius_m": radius_m, "wider_radius_m": wider_radius_m},
-        "map_url": build_map_url(lat, lon, coarsened_label, nta_id, radius_m, wider_radius_m),
+        "map_url": build_map_url(
+            lat, lon, coarsened_label, nta_id, radius_m, wider_radius_m,
+            focus_mode=focus_mode, top_nearby=top_nearby_out,
+        ),
         "neighborhood": neighborhood,
         "same_block_proximity": b_r1,
         "wider_area_proximity": b_r2,
-        "top_same_block_buildings": top_nearby[:5],
+        "top_nearby_violations": top_nearby_out,
         "nearby_active_residential_311": nearby_311[:5],
         "evidence_boundary": EVIDENCE_BOUNDARY,
         "data_provenance": (

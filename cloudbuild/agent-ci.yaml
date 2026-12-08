@@ -1,0 +1,43 @@
+# PR validation pipeline for agent/ (Track 1 housing_navigator & Track 2 relief_agent):
+# runs pytest on any unit tests in agent/ and verifies agent/Dockerfile builds cleanly.
+#
+# Recommended trigger: Pull Requests targeting main (includedFiles: agent/**)
+# Manual run:
+#   gcloud builds submit --config=cloudbuild/agent-ci.yaml .
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: run-agent-unit-tests
+    name: python:3.12-slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        if [[ -f agent/requirements.txt ]]; then
+          pip install --no-cache-dir -r agent/requirements.txt pytest
+        else
+          pip install --no-cache-dir pytest
+        fi
+        if find agent -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
+          pytest -v agent/
+        else
+          echo "No unit test files found under agent/ yet; skipping pytest."
+        fi
+
+  - id: verify-agent-docker-build
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        if [[ -f agent/Dockerfile ]]; then
+          docker build --no-cache -t a4i-housing-agent:ci-check agent/
+        else
+          echo "agent/Dockerfile not present yet; skipping Docker build check."
+        fi

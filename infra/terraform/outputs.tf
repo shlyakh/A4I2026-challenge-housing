@@ -48,7 +48,22 @@ output "agent_service_url" {
   value       = var.enable_agent_service ? google_cloud_run_v2_service.agent[0].uri : null
 }
 
+output "frontend_service_url" {
+  description = "Cloud Run URL for the custom frontend web UI (null if enable_frontend_service = false)."
+  value       = var.enable_frontend_service ? google_cloud_run_v2_service.frontend[0].uri : null
+}
+
 output "mcp_toolbox_service_url" {
   description = "Cloud Run URL for MCP Toolbox for Databases (null if enable_mcp_toolbox = false)."
   value       = var.enable_mcp_toolbox ? google_cloud_run_v2_service.mcp_toolbox[0].uri : null
+}
+
+output "artifacts_bucket_name" {
+  description = "GCS bucket for generated briefs, intake packets, and BYOD staging artifacts."
+  value       = google_storage_bucket.app_artifacts.name
+}
+
+output "firestore_database_name" {
+  description = "Firestore database name (null if enable_firestore = false)."
+  value       = var.enable_firestore ? google_firestore_database.default[0].name : null
 }

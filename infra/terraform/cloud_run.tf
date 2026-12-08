@@ -11,11 +11,13 @@ resource "google_cloud_run_v2_service" "agent" {
   labels   = var.labels
 
   template {
-    service_account = google_service_account.agent_runtime.email
+    service_account                  = google_service_account.agent_runtime.email
+    timeout                          = "300s"
+    max_instance_request_concurrency = var.agent_concurrency
 
     scaling {
       min_instance_count = var.agent_min_instances
-      max_instance_count = 5
+      max_instance_count = var.agent_max_instances
     }
 
     containers {
@@ -26,6 +28,7 @@ resource "google_cloud_run_v2_service" "agent" {
       }
 
       resources {
+        startup_cpu_boost = true
         limits = {
           cpu    = "2"
           memory = "2Gi"
@@ -69,12 +72,29 @@ resource "google_cloud_run_v2_service" "agent" {
         value = var.metro_area
       }
       env {
+        name  = "A4I_ARTIFACTS_BUCKET"
+        value = google_storage_bucket.app_artifacts.name
+      }
+      env {
         name  = "ENABLE_BIGQUERY_MCP"
         value = var.enable_bigquery_mcp ? "true" : "false"
       }
       env {
         name  = "BIGQUERY_MCP_URL"
         value = var.bigquery_mcp_url
+      }
+
+      dynamic "env" {
+        for_each = var.secret_env_vars
+        content {
+          name = env.key
+          value_source {
+            secret_key_ref {
+              secret  = env.value.secret_name
+              version = env.value.version
+            }
+          }
+        }
       }
     }
   }
@@ -91,6 +111,7 @@ resource "google_cloud_run_v2_service" "agent" {
   depends_on = [
     google_project_service.enabled_apis["run.googleapis.com"],
     google_project_iam_member.agent_roles,
+    google_project_iam_member.agent_secret_accessor,
   ]
 }
 
@@ -100,6 +121,74 @@ resource "google_cloud_run_v2_service_iam_member" "agent_public_invoker" {
   project  = var.project_id
   location = var.region
   name     = google_cloud_run_v2_service.agent[0].name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
+# ------------------------------------------------------------------------------
+# Cloud Run: Custom Frontend Web UI (Optional)
+# ------------------------------------------------------------------------------
+
+resource "google_cloud_run_v2_service" "frontend" {
+  count = var.enable_frontend_service ? 1 : 0
+
+  name     = var.frontend_service_name
+  location = var.region
+  ingress  = "INGRESS_TRAFFIC_ALL"
+  labels   = var.labels
+
+  template {
+    timeout                          = "120s"
+    max_instance_request_concurrency = 80
+
+    scaling {
+      min_instance_count = var.frontend_min_instances
+      max_instance_count = 10
+    }
+
+    containers {
+      image = var.frontend_image
+
+      ports {
+        container_port = 8080
+      }
+
+      resources {
+        startup_cpu_boost = true
+        limits = {
+          cpu    = "1"
+          memory = "1Gi"
+        }
+      }
+
+      env {
+        name  = "AGENT_SERVICE_URL"
+        value = var.enable_agent_service ? google_cloud_run_v2_service.agent[0].uri : ""
+      }
+      env {
+        name  = "A4I_METRO"
+        value = var.metro_area
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      template[0].containers[0].image,
+      client,
+      client_version,
+    ]
+  }
+
+  depends_on = [google_project_service.enabled_apis["run.googleapis.com"]]
+}
+
+resource "google_cloud_run_v2_service_iam_member" "frontend_public_invoker" {
+  count = var.enable_frontend_service && var.allow_unauthenticated_frontend ? 1 : 0
+
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.frontend[0].name
   role     = "roles/run.invoker"
   member   = "allUsers"
 }
@@ -121,13 +210,14 @@ resource "google_cloud_run_v2_service" "mcp_toolbox" {
 
     scaling {
       min_instance_count = var.mcp_toolbox_min_instances
-      max_instance_count = 3
+      max_instance_count = 5
     }
 
     containers {
       image = var.mcp_toolbox_image
 
       resources {
+        startup_cpu_boost = true
         limits = {
           cpu    = "1"
           memory = "1Gi"

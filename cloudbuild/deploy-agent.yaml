@@ -1,6 +1,6 @@
-# Builds the ADK agent container image from agent/Dockerfile (matching agent-gary),
-# pushes it to Artifact Registry, and deploys it to Cloud Run with --min-instances=1,
-# the least-privilege agent SA, and exact env vars expected by housing_navigator/config.py.
+# Runs agent unit tests, builds agent/Dockerfile (matching agent-gary),
+# pushes to Artifact Registry, and deploys to Cloud Run with scaling & tuning flags
+# aligned with infra/terraform/cloud_run.tf and housing_navigator/config.py.
 #
 # Recommended trigger: Push to main (includedFiles: agent/**)
 # Manual run:
@@ -18,9 +18,12 @@ substitutions:
   _VERTEX_CONNECTION: us.a4i-vertex
   _EMBEDDING_MODEL: gemini-embedding-2
   _METRO_AREA: New York
+  _ARTIFACTS_BUCKET_SUFFIX: a4i-artifacts
   _ENABLE_BIGQUERY_MCP: "true"
   _BIGQUERY_MCP_URL: https://bigquery.googleapis.com/mcp
   _MIN_INSTANCES: "1"
+  _MAX_INSTANCES: "10"
+  _CONCURRENCY: "20"
 
 options:
   logging: CLOUD_LOGGING_ONLY
@@ -41,6 +44,22 @@ steps:
         TAG="${SHORT_SHA:-${BUILD_ID}}"
         echo "${TAG}" > /workspace/_image_tag
         echo "Using image tag: ${TAG}"
+
+  - id: run-agent-unit-tests
+    name: python:3.12-slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        if find agent -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
+          [[ -f agent/requirements.txt ]] && pip install --no-cache-dir -r agent/requirements.txt
+          pip install --no-cache-dir pytest
+          pytest -v agent/
+        else
+          echo "No unit test files found under agent/; skipping pytest."
+        fi
 
   - id: build-and-push-image
     name: gcr.io/cloud-builders/docker
@@ -73,7 +92,10 @@ steps:
           --port=8080 \
           --service-account="${_AGENT_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com" \
           --min-instances="${_MIN_INSTANCES}" \
-          --max-instances=5 \
+          --max-instances="${_MAX_INSTANCES}" \
+          --concurrency="${_CONCURRENCY}" \
+          --timeout=300 \
           --cpu=2 \
           --memory=2Gi \
-          --set-env-vars="^|^GOOGLE_GENAI_USE_VERTEXAI=TRUE|GOOGLE_CLOUD_PROJECT=${PROJECT_ID}|GOOGLE_CLOUD_LOCATION=${_VERTEX_LOCATION}|GOOGLE_GENAI_MODEL=${_GEMINI_MODEL}|A4I_DATASET=${_DATASET}|A4I_LOCATION=${_BQ_LOCATION}|A4I_VERTEX_CONNECTION=${_VERTEX_CONNECTION}|A4I_EMBEDDING_MODEL=${_EMBEDDING_MODEL}|A4I_METRO=${_METRO_AREA}|ENABLE_BIGQUERY_MCP=${_ENABLE_BIGQUERY_MCP}|BIGQUERY_MCP_URL=${_BIGQUERY_MCP_URL}"
+          --cpu-boost \
+          --set-env-vars="^|^GOOGLE_GENAI_USE_VERTEXAI=TRUE|GOOGLE_CLOUD_PROJECT=${PROJECT_ID}|GOOGLE_CLOUD_LOCATION=${_VERTEX_LOCATION}|GOOGLE_GENAI_MODEL=${_GEMINI_MODEL}|A4I_DATASET=${_DATASET}|A4I_LOCATION=${_BQ_LOCATION}|A4I_VERTEX_CONNECTION=${_VERTEX_CONNECTION}|A4I_EMBEDDING_MODEL=${_EMBEDDING_MODEL}|A4I_METRO=${_METRO_AREA}|A4I_ARTIFACTS_BUCKET=${PROJECT_ID}-${_ARTIFACTS_BUCKET_SUFFIX}|ENABLE_BIGQUERY_MCP=${_ENABLE_BIGQUERY_MCP}|BIGQUERY_MCP_URL=${_BIGQUERY_MCP_URL}"

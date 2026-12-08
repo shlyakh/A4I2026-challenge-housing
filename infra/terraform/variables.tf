@@ -93,10 +93,103 @@ variable "agent_min_instances" {
   default     = 1
 }
 
+variable "agent_max_instances" {
+  description = "Maximum Cloud Run instances for the ADK agent under burst load."
+  type        = number
+  default     = 10
+}
+
+variable "agent_concurrency" {
+  description = "Maximum concurrent requests per ADK agent container instance."
+  type        = number
+  default     = 20
+}
+
+variable "secret_env_vars" {
+  description = "Optional map of ENV_VAR_NAME => { secret_name, version } injected from Secret Manager into the ADK agent (e.g., Google Maps or Socrata API keys)."
+  type = map(object({
+    secret_name = string
+    version     = optional(string, "latest")
+  }))
+  default = {}
+}
+
 variable "allow_unauthenticated_agent" {
   description = "Allow unauthenticated HTTP access to the ADK agent Cloud Run URL (disable if placing behind IAP/IAM auth)."
   type        = bool
   default     = false
+}
+
+variable "enable_frontend_service" {
+  description = "Provision a Cloud Run service for a custom frontend web UI (enable once frontend/Dockerfile is ready)."
+  type        = bool
+  default     = false
+}
+
+variable "frontend_service_name" {
+  description = "Cloud Run service name for the custom web UI."
+  type        = string
+  default     = "a4i-housing-frontend"
+}
+
+variable "frontend_image" {
+  description = "Initial container image for the frontend Cloud Run service. Subsequent rollouts are managed by Cloud Build."
+  type        = string
+  default     = "us-docker.pkg.dev/cloudrun/container/hello"
+}
+
+variable "frontend_min_instances" {
+  description = "Minimum warm Cloud Run instances for the frontend service."
+  type        = number
+  default     = 1
+}
+
+variable "allow_unauthenticated_frontend" {
+  description = "Allow unauthenticated HTTP access to the frontend Cloud Run URL."
+  type        = bool
+  default     = true
+}
+
+variable "artifacts_bucket_suffix" {
+  description = "Suffix for the GCS bucket storing generated legal briefs, intake packets, and BYOD staging artifacts."
+  type        = string
+  default     = "a4i-artifacts"
+}
+
+variable "enable_firestore" {
+  description = "Provision a Firestore Native database for multi-paralegal intake queue tracking and persistent ADK sessions."
+  type        = bool
+  default     = false
+}
+
+variable "firestore_location" {
+  description = "Firestore database location (multi-region 'nam5' or regional like 'us-central1')."
+  type        = string
+  default     = "nam5"
+}
+
+variable "enable_github_triggers" {
+  description = "Provision path-filtered Cloud Build triggers connected to GitHub (requires linking the GitHub repo in Cloud Build first)."
+  type        = bool
+  default     = false
+}
+
+variable "github_owner" {
+  description = "GitHub repository owner or organization for Cloud Build triggers."
+  type        = string
+  default     = "shlyakh"
+}
+
+variable "github_repo" {
+  description = "GitHub repository name for Cloud Build triggers."
+  type        = string
+  default     = "A4I2026-challenge-housing"
+}
+
+variable "github_branch" {
+  description = "Default branch regex for deployment Cloud Build triggers."
+  type        = string
+  default     = "^main$"
 }
 
 variable "enable_mcp_toolbox" {

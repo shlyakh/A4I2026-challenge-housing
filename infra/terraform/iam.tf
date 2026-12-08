@@ -79,3 +79,12 @@ resource "google_project_iam_member" "cloudbuild_roles" {
   role    = each.value
   member  = "serviceAccount:${google_service_account.cloudbuild_deployer.email}"
 }
+
+# Grant Secret Manager access to the ADK agent when secret_env_vars are configured
+resource "google_project_iam_member" "agent_secret_accessor" {
+  count = length(var.secret_env_vars) > 0 ? 1 : 0
+
+  project = var.project_id
+  role    = "roles/secretmanager.secretAccessor"
+  member  = "serviceAccount:${google_service_account.agent_runtime.email}"
+}

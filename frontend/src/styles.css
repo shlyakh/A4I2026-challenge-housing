@@ -228,13 +228,24 @@ input:disabled, textarea:disabled, select:disabled { color: var(--muted); }
 .form-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-top: 17px; padding-top: 14px; border-top: 1px solid var(--line); }
 .form-actions .field-note { margin-top: 0; }
 .error { margin-top: 8px; color: var(--error); font-size: 13px; line-height: 1.45; }
-.pending-status { margin-top: 10px; color: var(--accent-text); font-size: 13px; line-height: 1.45; }
-.pending-status::before {
-  display: inline-block;
-  width: .75em;
-  height: .75em;
-  margin-inline-end: 7px;
-  border: 1px solid currentColor;
+.pending-status:not(:empty) {
+  display: flex;
+  align-items: start;
+  gap: 9px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 6px;
+  background: var(--accent-wash);
+  color: var(--accent-text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.chat-panel .pending-status:not(:empty) { margin: 0 13px 10px; }
+.pending-status:not(:empty)::before {
+  flex: 0 0 .8em;
+  height: .8em;
+  margin-top: .31em;
+  border: 2px solid currentColor;
   border-inline-end-color: transparent;
   border-radius: 50%;
   animation: pending-spin .9s linear infinite;
@@ -333,7 +344,7 @@ input:disabled, textarea:disabled, select:disabled { color: var(--muted); }
 .suggestion:hover:not(:disabled), .citation:hover { background: var(--accent-wash); }
 .message :is(.suggestions, .button, .suggestion) { margin-top: 6px; }
 .composer { display: flex; gap: 7px; }
-:is(.suggestions:not(:empty), .error:not([hidden]), .pending-status:not([hidden])) + .composer,
+.error:not([hidden]) + .composer,
 .chat-form:has(.suggestions:not(:empty)) .composer { margin-top: 8px; }
 .composer input { flex: 1; }
 .send-button { min-width: 57px; }
@@ -427,7 +438,7 @@ button.evidence-card:hover { border-color: var(--line-strong); background: var(-
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pending-status::before { animation: none; }
+  .pending-status:not(:empty)::before { animation: none; }
 }
 
 @media print {

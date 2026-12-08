@@ -1,11 +1,11 @@
 const modes = new Set(["clarify", "triage_summary", "printable_legal_packet", "equity_audit"]);
 const toolLabels = new Map([
-  ["search_habitability_complaints", "Searched city records"],
-  ["habitability_evidence_researcher", "Reviewed housing complaints"],
-  ["policy_and_tract_researcher", "Reviewed relief and housing rules"],
-  ["match_relief_programs_and_statutes", "Checked relief and housing rules"],
-  ["get_tract_displacement_context", "Retrieved tract context"],
-  ["draft_311_inspection_packet", "Drafted a 311 inspection request"],
+  ["search_habitability_complaints", "NYC 311 records"],
+  ["habitability_evidence_researcher", "NYC 311 records"],
+  ["policy_and_tract_researcher", "Relief programs and housing rules"],
+  ["match_relief_programs_and_statutes", "Relief programs and housing rules"],
+  ["get_tract_displacement_context", "Census tract data"],
+  ["draft_311_inspection_packet", "311 inspection request draft"],
 ]);
 
 export class CaseNotFoundError extends Error {}
@@ -65,8 +65,8 @@ function readActivity(events) {
       const result = part.functionResponse;
       const label = toolLabels.get(result?.name);
       if (label) {
-        const failed = result.response?.error ?? result.response?.result?.error;
-        steps.set(label, { label, detail: failed ? "The tool reported an error." : "The tool returned a result." });
+        const failed = Boolean(result.response?.error ?? result.response?.result?.error);
+        if (!steps.has(label) || !failed) steps.set(label, { label, failed });
       }
     }
   }

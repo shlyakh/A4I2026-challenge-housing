@@ -2,7 +2,7 @@
  * @typedef {{ block: string, hearingDate: string, description: string, propertyType?: "Residential" | "Commercial" }} Intake
  * @typedef {{ id: string, title: string, block: string, detail: string, inspectionStatus?: string, violationClass?: string }} Complaint
  * @typedef {{ title: string, condition: string, status: 'Possible fit' | 'Does not fit', agency?: string, requiresOpenCase?: boolean, intakeUrl?: string }} ReliefOption
- * @typedef {{ label: string, detail: string }} ActivityStep
+ * @typedef {{ label: string, failed: boolean }} ActivityStep
  * @typedef {{ step: string, deadline: string, owner: string }} ChecklistItem
  * @typedef {{ title: string, writing_standard?: string, tenant_checklist_items: ChecklistItem[], tenant_handout_markdown: string, attorney_brief_markdown: string, disclaimer?: string }} LegalPacket
  * @typedef {{ cohort: string, tract_count: number, avg_severe_rent_burden_pct?: number, avg_open_res_311?: number, avg_annual_filings_modeled?: number }} AuditCohort

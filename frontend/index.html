@@ -79,12 +79,12 @@
                   <textarea id="description" name="description" rows="4" required maxlength="1200" placeholder="Describe the conditions, when they started, and what notice the tenant received."></textarea>
                 </div>
                 <p id="intake-error" class="error" role="alert" hidden></p>
-                <p id="intake-status" class="pending-status" role="status" hidden></p>
                 <div class="form-actions">
                   <p class="field-note">For internal legal-aid triage.</p>
                   <button id="review-intake" class="button primary review-intake" type="submit" disabled>Review case &amp; open 3D triage <span aria-hidden="true">→</span></button>
                 </div>
               </form>
+              <p id="intake-status" class="pending-status" role="status"></p>
             </div>
           </section>
 
@@ -112,10 +112,10 @@
                   </details>
                 </header>
                 <div id="messages" class="messages" role="log" aria-label="Case conversation" tabindex="0"></div>
+                <p id="chat-status" class="pending-status" role="status"></p>
                 <form id="chat-form" class="chat-form">
                   <div id="suggestions" class="suggestions" aria-label="Suggested follow-ups"></div>
                   <p id="chat-error" class="error" role="alert" hidden></p>
-                  <p id="chat-status" class="pending-status" role="status" hidden></p>
                   <div class="composer">
                     <input id="question" aria-label="Follow-up question" maxlength="500" placeholder="Ask about this case…" autocomplete="off" required disabled>
                     <button id="send-question" class="button primary send-button" type="submit" disabled>Send</button>

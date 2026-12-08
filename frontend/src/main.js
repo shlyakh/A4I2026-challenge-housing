@@ -10,6 +10,7 @@ import "./theme.js";
 /** @typedef {import("./history.js").CaseSnapshot} CaseSnapshot */
 /** @typedef {import("./history.js").CaseSummary} CaseSummary */
 /** @typedef {"open" | "excluded" | "relief" | "statutes"} EvidenceSection */
+/** @typedef {"review" | "follow-up" | "history" | null} PendingOperation */
 
 const agent = createAdkAgent();
 
@@ -53,6 +54,8 @@ const send = /** @type {HTMLButtonElement} */ (byId("send-question"));
 const newButtons = [byId("new-intake"), byId("another-intake")].map(element => /** @type {HTMLButtonElement} */ (element));
 const historyList = byId("history-list");
 const messages = byId("messages");
+const intakeStatus = byId("intake-status");
+const chatStatus = byId("chat-status");
 const suggestions = byId("suggestions");
 const tabs = byId("evidence-tabs");
 const evidenceContent = byId("evidence-content");
@@ -69,8 +72,9 @@ let saved = [];
 let section = "open";
 /** @type {string | null} */
 let selected = null;
-/** @type {"review" | "follow-up" | "history" | null} */
+/** @type {PendingOperation} */
 let pending = null;
+let waitNotice = 0;
 let turns = 0;
 let historyRequest = 0;
 
@@ -124,10 +128,23 @@ function updateControls() {
     if (reply.hasAttribute("data-quick-reply")) reply.disabled = busy || reply.closest(".message") !== messages.lastElementChild;
   }
   for (const action of suggestions.querySelectorAll("button")) action.disabled = busy;
-  status("chat-status", pending === "follow-up" ? "Housing Navigator is reviewing your question…" : "");
-  status("intake-status", pending === "review" ? "Searching BigQuery for housing records, screening evidence, and checking relief programs…" : "");
   intakeForm.setAttribute("aria-busy", String(pending === "review"));
   byId("chat-form").setAttribute("aria-busy", String(pending === "follow-up"));
+}
+
+/** @param {PendingOperation} operation */
+function setPending(operation) {
+  window.clearTimeout(waitNotice);
+  pending = operation;
+  updateControls();
+  intakeStatus.textContent = operation === "review" ? "Reviewing housing records and checking relief options…" : "";
+  chatStatus.textContent = operation === "follow-up" ? "Reviewing your question…" : "";
+  if (operation === "review" || operation === "follow-up") {
+    const progress = operation === "review" ? intakeStatus : chatStatus;
+    waitNotice = window.setTimeout(() => {
+      progress.textContent = "Still reviewing. Keep this tab open while the review finishes.";
+    }, 15_000);
+  }
 }
 
 /** @param {string} date @param {string} descriptionText */
@@ -192,6 +209,7 @@ function appendUserMessage(text) {
   const message = node("article", "message user");
   message.append(node("strong", "message-label", "You"), node("p", "claim", text));
   messages.append(message);
+  return message;
 }
 
 /** @param {AgentTurn} result */
@@ -213,7 +231,9 @@ function appendTurn(result) {
   if (result.activity?.length) {
     const activity = node("details", "activity");
     const list = node("ul", "activity-list");
-    for (const step of result.activity) list.append(node("li", "", step.label + " · " + step.detail));
+    for (const step of result.activity) {
+      list.append(node("li", "", step.label + (step.failed ? " · Couldn’t complete" : "")));
+    }
     activity.append(node("summary", "", "What the agent checked"), list);
     message.append(activity);
   }
@@ -504,17 +524,15 @@ async function refreshHistory() {
 /** @param {string} id */
 async function reopen(id) {
   if (pending || turn?.sessionId === id) return;
-  pending = "history";
   status("history-error", "");
-  updateControls();
+  setPending("history");
   try {
     showCase(await agent.loadCase(id));
   } catch (error) {
     status("history-error", error instanceof Error ? error.message : "Couldn’t open the saved case.");
     historyList.querySelector("button")?.focus();
   } finally {
-    pending = null;
-    updateControls();
+    setPending(null);
   }
 }
 
@@ -531,16 +549,14 @@ async function reviewCase() {
     return;
   }
   status("intake-error", "");
-  pending = "review";
-  updateControls();
+  setPending("review");
   try {
     const result = await agent.review(intake);
     showCase({ intake, turn: result, messages: [{ role: "assistant", turn: result }] });
   } catch (error) {
     status("intake-error", error instanceof Error ? error.message : "Couldn’t review the intake.");
   } finally {
-    pending = null;
-    updateControls();
+    setPending(null);
     void refreshHistory();
   }
 }
@@ -550,28 +566,30 @@ async function sendQuestion(text) {
   const prompt = text.trim();
   if (pending || !turn || !activeIntake || !prompt) return;
   const intake = activeIntake;
-  pending = "follow-up";
+  const draft = question.value;
   status("chat-error", "");
-  updateControls();
+  const outgoing = appendUserMessage(prompt);
+  if (draft.trim() === prompt) question.value = "";
+  setPending("follow-up");
+  messages.scrollTop = messages.scrollHeight;
   try {
     turn = await agent.followUp(turn, prompt, intake);
     turns++;
-    appendUserMessage(prompt);
     appendTurn(turn);
-    question.value = "";
     renderCase();
   } catch (error) {
+    outgoing.remove();
     if (error instanceof CaseNotFoundError) {
       showIntake(intake.hearingDate, intake.description);
       block.value = intake.block;
       property.value = intake.propertyType ?? "Residential";
       status("intake-error", "This case session ended. Review the intake again to continue.");
     } else {
+      question.value = draft || prompt;
       status("chat-error", error instanceof Error ? error.message : "Couldn’t send the question.");
     }
   } finally {
-    pending = null;
-    updateControls();
+    setPending(null);
     (turn ? question : review).focus();
     void refreshHistory();
   }

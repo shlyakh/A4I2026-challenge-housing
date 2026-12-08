@@ -83,5 +83,5 @@ gcloud run deploy "${SERVICE_NAME}" \
 
 SERVICE_URL="$(gcloud run services describe "${SERVICE_NAME}" --project="${PROJECT_ID}" --region="${REGION}" --format='value(status.url)')"
 echo "==> Deployed: ${SERVICE_URL}"
-echo "==> Health endpoint: ${SERVICE_URL}/healthz"
-echo "==> OpenAPI docs:    ${SERVICE_URL}/docs"
+echo "==> Readiness endpoint: ${SERVICE_URL}/readyz"
+echo "==> OpenAPI docs:       ${SERVICE_URL}/docs"

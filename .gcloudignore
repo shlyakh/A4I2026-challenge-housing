@@ -1,0 +1,16 @@
+# Exclude local virtualenvs, git metadata, notebooks, and Parquet data from Cloud Build context
+.git/
+.gitignore
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.terraform/
+*.tfstate*
+data/
+data_nyc/
+notebooks/
+*.parquet
+*.csv.gz
+.DS_Store

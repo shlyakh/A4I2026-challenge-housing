@@ -26,3 +26,10 @@ Thumbs.db
 !data/*.parquet
 !data_nyc/*.parquet
 *.csv.gz
+
+# Terraform local state and variables (keep terraform.tfvars.example tracked)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example

@@ -1,0 +1,20 @@
+# Copy to terraform.tfvars (never commit secrets) and fill in your project settings.
+
+project_id            = "your-gcp-project-id"
+region                = "us-central1"
+firestore_location    = "nam5"
+firestore_database_id = "(default)"
+service_name          = "housing-state-backend"
+service_account_name  = "housing-state-backend"
+ar_repo_name          = "a4i-housing"
+
+# Set after building container image (or via scripts/deploy_backend.sh):
+container_image = "us-central1-docker.pkg.dev/your-gcp-project-id/a4i-housing/housing-state-backend:latest"
+
+# Set once Agent Lane merges their root_agent:
+adk_agent_module = ""
+
+min_instances         = 1
+max_instances         = 10
+allow_unauthenticated = false
+cors_allow_origins    = "http://localhost:3000,http://localhost:5173"

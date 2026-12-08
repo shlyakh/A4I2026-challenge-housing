@@ -38,6 +38,18 @@ Verify live health:
 curl -s <SERVICE_URL>/healthz
 ```
 
+### Option C: Declarative Terraform IaC (`infra/terraform/`)
+To manage **all** Firestore, index, TTL, security rules (`firestore/firestore.rules`), IAM, Artifact Registry, and Cloud Run updates through one consistent IaC surface:
+```bash
+cd infra/terraform
+cp terraform.tfvars.example terraform.tfvars
+terraform init
+# If you already ran setup_firestore.sh / deploy_backend.sh, adopt existing resources:
+bash import_existing.sh <GCP_PROJECT_ID> us-central1 "(default)" housing-state-backend
+terraform plan && terraform apply
+```
+See [`infra/terraform/README.md`](../infra/terraform/README.md) for details.
+
 ### Local Development (Zero GCP Credentials Needed)
 ```bash
 SESSION_STATE_BACKEND=memory \

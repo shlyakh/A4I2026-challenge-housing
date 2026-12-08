@@ -41,9 +41,16 @@ Both responses use the same shape. Return the latest full brief for follow-ups. 
 ~~~
 
 - Use `YYYY-MM-DD` for the hearing date or `""` if it is unknown. Use empty arrays for completed lookups with zero results. Return a non-2xx response for a failed lookup.
-- `complaints` entries have `id`, `title`, `block`, and `detail`, with an optional `sourceUrl`. `excluded` entries have `id` and `reason`.
-- `relief` entries have `title`, `condition`, and `status` (`Possible fit` or `Needs evidence`). They can also include `agency` and `intakeUrl`.
-- A brief can include `housingRuleCitation`, `housingRuleUrl`, and `tractContext`. Label any modeled filing counts in `tractContext`.
+- `complaints` entries have `id`, `title`, `block`, and `detail`, with optional `inspectionStatus` and `sourceUrl`. `excluded` entries have `id` and `reason`.
+- `relief` entries have `title`, `condition`, and `status` (`Possible fit`, `Needs evidence`, or `Does not fit`). They can also include `id`, `agency`, a `sourceUrl` for program rules, and a separate `intakeUrl` for applying.
+- A brief can include `housingRuleCitation`, `housingRuleUrl`, `tractGeoid`, `tractContext`, and `tractSources` entries with `label` and optional `url`. Label Census estimates and modeled filing counts in `tractContext`.
 - Use the ADK session to preserve case context. The API owns session access and retention. Create a fixture implementation of the same contract to test the screen while BigQuery is being set up.
 
 The Python agent can keep using `adk web` for development. Add a small API layer that maps ADK tool results and the agent reply to the response above. Keep source IDs and source links from tool output and return the brief as structured JSON.
+
+### Citations and activity
+
+The frontend accepts two optional fields next to `reply` and `brief`. Existing responses using plain `reply` still work.
+
+- `replyParts` is an array of `{ text, citations }` objects. Each citation is `{ kind, id, label }`. Use `complaint`, `excluded`, or `program` with its matching entry ID, `statute` with the brief's `housingRuleCitation`, or `tract` with its `tractGeoid`. A statute or tract citation can omit the ID when its brief section has none. Label citations with the source name or record ID available from the tool.
+- `activity` is an array of `{ label, detail }` objects for observed checks and outcomes, for example `{ "label": "Searched city records", "detail": "Found two open residential complaints." }`. Build these summaries from tool results and keep developer diagnostics in ADK.

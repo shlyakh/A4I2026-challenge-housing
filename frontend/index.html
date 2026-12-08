@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#173a30">
+    <meta name="color-scheme" content="light dark">
     <meta name="description" content="Housing intake workspace for reviewing evidence and preparing tenant stabilization briefs.">
     <title>Housing Navigator</title>
     <link rel="stylesheet" href="./src/styles.css">
@@ -13,13 +13,18 @@
     <header class="topbar">
       <div class="topbar-inner">
         <div class="brand"><span class="brand-mark" aria-hidden="true"></span> Housing Navigator</div>
-        <div class="workspace-label"><span class="status-dot"></span> <span id="workspace-mode">Demo workspace</span></div>
+        <div class="topbar-actions">
+          <div class="workspace-label"><span class="status-dot"></span> <span id="workspace-mode">Demo workspace</span></div>
+          <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Dark mode" aria-pressed="false">
+            <span class="theme-icon" aria-hidden="true"></span><span>Dark mode</span>
+          </button>
+        </div>
       </div>
     </header>
     <main class="shell">
       <header class="page-header">
         <div>
-          <p class="location"><span class="status-dot"></span> <span id="metro">San Francisco, CA</span></p>
+          <p class="location" id="metro">San Francisco, CA</p>
           <h1>Housing intake</h1>
           <p class="page-description">Review block-level evidence and prepare a brief for an attorney.</p>
         </div>
@@ -34,7 +39,7 @@
           <form id="intake-form">
             <div class="field-grid">
               <label>Street block
-              <input name="block" id="block" required maxlength="120" aria-describedby="intake-note" placeholder="400 block of Example Street">
+                <input name="block" id="block" required maxlength="120" aria-describedby="intake-note" placeholder="400 block of Example Street">
               </label>
               <label>Hearing date <span class="optional">(optional)</span>
                 <input name="hearingDate" type="date" id="hearing-date">
@@ -69,12 +74,13 @@
             <button type="button" data-section="relief" aria-pressed="false" aria-controls="brief-content">Relief &amp; rules</button>
             <button type="button" data-section="memo" aria-pressed="false" aria-controls="brief-content">Review memo</button>
           </nav>
+          <div class="citation-status" id="citation-status" role="status" hidden></div>
           <div class="brief-content" id="brief-content" aria-live="polite"></div>
         </section>
 
         <section class="panel chat-panel" aria-labelledby="chat-title">
           <header class="section-heading">
-            <h2 id="chat-title">Follow-up</h2>
+            <h2 id="chat-title">Case conversation</h2>
           </header>
           <div id="messages" class="messages" role="log" aria-label="Case conversation"></div>
           <form id="chat-form">

@@ -26,6 +26,21 @@ async function postTurn(path, body) {
       !Array.isArray(brief.relief) || !Array.isArray(brief.nextSteps)) {
     throw new Error("The agent response is missing required brief fields.");
   }
+  const replyParts = /** @type {unknown} */ (turn.replyParts);
+  if (replyParts != null && (!Array.isArray(replyParts) ||
+      !replyParts.every((part) => {
+        const citations = /** @type {unknown} */ (part?.citations);
+        return typeof part?.text === "string" && Array.isArray(citations) &&
+          citations.every((citation) => typeof citation?.kind === "string" && typeof citation.label === "string" &&
+            (citation.id === undefined || typeof citation.id === "string"));
+      }))) {
+    throw new Error("The agent response has invalid reply citations.");
+  }
+  const activity = /** @type {unknown} */ (turn.activity);
+  if (activity != null && (!Array.isArray(activity) ||
+      !activity.every((step) => typeof step?.label === "string" && typeof step.detail === "string"))) {
+    throw new Error("The agent response has invalid activity details.");
+  }
   return turn;
 }
 

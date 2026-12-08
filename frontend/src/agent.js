@@ -1,7 +1,10 @@
 /**
  * @typedef {{ block: string, hearingDate: string, description: string }} Intake
- * @typedef {{ id: string, title: string, block: string, detail: string, sourceUrl?: string }} Complaint
- * @typedef {{ title: string, condition: string, status: 'Possible fit' | 'Needs evidence', agency?: string, intakeUrl?: string }} ReliefOption
+ * @typedef {{ id: string, title: string, block: string, detail: string, inspectionStatus?: string, sourceUrl?: string }} Complaint
+ * @typedef {{ id?: string, title: string, condition: string, status: 'Possible fit' | 'Needs evidence' | 'Does not fit', agency?: string, sourceUrl?: string, intakeUrl?: string }} ReliefOption
+ * @typedef {{ kind: 'complaint' | 'excluded' | 'program' | 'statute' | 'tract', id?: string, label: string }} Citation
+ * @typedef {{ text: string, citations: Citation[] }} ReplyPart
+ * @typedef {{ label: string, detail: string }} ActivityStep
  * @typedef {{
  *   metro: string,
  *   block: string,
@@ -14,10 +17,12 @@
  *   housingRuleCitation?: string,
  *   housingRuleUrl?: string,
  *   tractContext?: string,
+ *   tractGeoid?: string,
+ *   tractSources?: { label: string, url?: string }[],
  *   nextSteps: string[],
  *   memo: string
  * }} Brief
- * @typedef {{ sessionId: string, reply: string, brief: Brief }} AgentTurn
+ * @typedef {{ sessionId: string, reply: string, brief: Brief, replyParts?: ReplyPart[], activity?: ActivityStep[] }} AgentTurn
  * @typedef {{
  *   review: (intake: Intake) => Promise<AgentTurn>,
  *   followUp: (sessionId: string, question: string) => Promise<AgentTurn>,
@@ -49,12 +54,14 @@ const sampleComplaints = [
     id: "SAMPLE-311-1042",
     title: "Insufficient heat reported",
     block: examples[0].intake.block,
+    inspectionStatus: "Open residential complaint",
     detail: "A residential heating complaint on the same block is open in this fictional example.",
   },
   {
     id: "SAMPLE-311-1097",
     title: "Intermittent boiler outage",
     block: examples[0].intake.block,
+    inspectionStatus: "Open residential complaint",
     detail: "A second open residential complaint describes heat loss after a boiler outage.",
   },
 ];
@@ -88,37 +95,46 @@ function createBrief(intake) {
     ] : [],
     relief: [
       {
+        id: "sample-emergency-rent",
         title: "Sample emergency rent assistance",
         condition: "Review rent arrears, household documents, and application deadlines with the program.",
         status: "Possible fit",
       },
       {
+        id: "sample-habitability",
         title: "Sample habitability assistance",
         condition: "The program requires proof of an open habitability case tied to the household.",
         status: "Needs evidence",
       },
     ],
     housingRule: "For the live demo, cite the applicable local housing rule and link to its source. Ask the attorney to review how it applies.",
+    tractContext: "The live brief will show Census rent-burden estimates and label modeled annual eviction filings.",
     nextSteps,
     memo: "The tenant reports: " + intake.description.trim() + " " + summary + " Confirm the timeline, collect unit-level documentation, and review assistance eligibility with the tenant.",
   };
 }
 
-/** @param {Brief} brief @param {string} question */
+/** @param {Brief} brief @param {string} question @returns {ReplyPart[]} */
 function answerFollowUp(brief, question) {
   const topic = question.toLowerCase();
   if (/excluded?|reject|closed|commercial|violation/.test(topic)) {
     return brief.excluded.length
-      ? brief.excluded.map(({id, reason}) => id + " — " + reason + ".").join(" ")
-      : "There are no example matches to exclude for this case. A missing match leaves the tenant’s report open for review.";
+      ? brief.excluded.map(({id, reason}) => ({
+          text: reason + ".",
+          citations: [{ kind: "excluded", id, label: id }],
+        }))
+      : [{ text: "There are no example matches to exclude for this case. The tenant’s report still needs review.", citations: [] }];
   }
   if (/program|rent|relief|money|fund/.test(topic)) {
-    return brief.relief.map(({title, condition}) => title + ": " + condition).join(" ");
+    return brief.relief.map(({ id, title, condition }) => ({
+      text: condition,
+      citations: [{ kind: "program", id, label: title }],
+    }));
   }
   if (/proof|missing|evidence|collect|document|next/.test(topic)) {
-    return brief.nextSteps.join(" ");
+    return [{ text: brief.nextSteps.join(" "), citations: [] }];
   }
-  return "This is a simulated response. Try asking why records were excluded, which relief option might fit, or what evidence to collect next.";
+  return [{ text: "Try asking why records were excluded, which relief option might fit, or what evidence to collect next.", citations: [] }];
 }
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 350));
@@ -133,16 +149,27 @@ export const mockAgent = {
     const brief = createBrief(intake);
     const sessionId = crypto.randomUUID();
     sessions.set(sessionId, brief);
-    const reply = brief.complaints.length
-      ? "Start by gathering written heating notices and any inspection records for the tenant’s unit."
-      : "Ask the tenant for photos, written notices, or an inspection report while you review possible assistance.";
-    return { sessionId, reply, brief };
+    /** @type {ReplyPart[]} */
+    const replyParts = brief.complaints.length
+      ? [
+          { text: "I found two sample heating complaints on this block.",
+            citations: brief.complaints.map(({ id }) => ({ kind: "complaint", id, label: id })) },
+          { text: "Start by gathering written heating notices and any inspection records for the tenant’s unit.", citations: [] },
+        ]
+      : [{ text: "Ask the tenant for photos, written notices, or an inspection report while you review possible assistance.", citations: [] }];
+    const activity = [
+      { label: "Searched city records", detail: brief.complaints.length ? "Found 2 open residential complaints on the block." : "Found no open match in the sample records." },
+      { label: "Reviewed exclusions", detail: brief.excluded.length ? "Excluded 3 records based on property type or inspection outcome." : "No sample records were excluded." },
+      { label: "Checked relief requirements", detail: "Reviewed 2 sample programs and flagged where the case needs more evidence." },
+    ];
+    return { sessionId, reply: replyParts.map(({ text }) => text).join(" "), replyParts, brief, activity };
   },
   async followUp(sessionId, question) {
     await pause();
     const brief = sessions.get(sessionId);
     if (!brief) throw new Error("Review the intake to start a new session.");
-    return { sessionId, reply: answerFollowUp(brief, question), brief };
+    const replyParts = answerFollowUp(brief, question);
+    return { sessionId, reply: replyParts.map(({ text }) => text).join(" "), replyParts, brief };
   },
   reset(sessionId) {
     sessions.delete(sessionId);

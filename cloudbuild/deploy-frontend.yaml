@@ -54,6 +54,7 @@ steps:
           --region="${_REGION}" \
           --image="$${IMAGE}" \
           --port=8080 \
+          --timeout=240 \
           --service-account="${_FRONTEND_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com" \
           --update-env-vars="AGENT_SERVICE_URL=$${AGENT_URL}"
 

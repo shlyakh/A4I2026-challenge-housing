@@ -26,7 +26,7 @@ async function request(path, body) {
     method: body ? "POST" : "GET",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.timeout(245_000),
   });
   const result = await response.json();
   if (response.status === 404 && path === "/run") throw new CaseNotFoundError("Case not found.");

@@ -148,7 +148,7 @@ resource "google_cloud_run_v2_service" "frontend" {
 
   template {
     service_account                  = google_service_account.frontend_runtime.email
-    timeout                          = "120s"
+    timeout                          = "240s"
     max_instance_request_concurrency = 80
 
     scaling {

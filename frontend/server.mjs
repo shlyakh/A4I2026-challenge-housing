@@ -76,7 +76,7 @@ export function createFrontendServer({ agentUrl, upstreamFetch = fetch }) {
   identityUrl.searchParams.set("audience", agent.origin);
 
   async function callAgent(path, method, body) {
-    const signal = AbortSignal.timeout(110_000);
+    const signal = AbortSignal.timeout(230_000);
     const headers = { Accept: "application/json", "Content-Type": "application/json" };
     if (!local) {
       const token = await upstreamFetch(identityUrl, {
@@ -183,7 +183,11 @@ export function createFrontendServer({ agentUrl, upstreamFetch = fetch }) {
     } catch (error) {
       const timeout = error.name === "TimeoutError";
       console.error(timeout ? "ADK request timed out" : "ADK request failed");
-      return sendJson(response, timeout ? 504 : 502, { error: "The ADK service is unavailable." });
+      return sendJson(response, timeout ? 504 : 502, {
+        error: timeout
+          ? "The agent took too long to respond. Check Recent cases before trying again."
+          : "The ADK service is unavailable.",
+      });
     }
   });
 }

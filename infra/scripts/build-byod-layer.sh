@@ -27,7 +27,7 @@ echo "Building NYC BYOD layer in ${PROJECT_ID}.${DATASET} (${LOCATION})"
 BYOD_LOADED=0
 if [[ -d data_nyc_byod ]]; then
   echo "1/4 Loading pre-built BYOD Parquet tables from data_nyc_byod/..."
-  for tbl in byod_hpd_open_bldg byod_pluto_residential_lots byod_hpd_conh byod_rules; do
+  for tbl in byod_hpd_open_bldg byod_pluto_residential_lots byod_hpd_conh byod_rules byod_nyc_nta_2020; do
     if [[ -f "data_nyc_byod/${tbl}.parquet" ]]; then
       echo "  loading ${DATASET}.${tbl}..."
       bq --project_id="${PROJECT_ID}" --location="${LOCATION}" load \
@@ -40,33 +40,145 @@ else
   echo "1/4 data_nyc_byod/ not present on this branch; skipping BYOD Parquet load."
 fi
 
-# 2. Dual-layer spatial tract join + PLUTO enrichment + 311 corroboration view
+# 2. Dual-layer spatial tract + NYC 2020 NTA join, PLUTO enrichment, materialized neighborhood table & corroboration view
 if [[ "${BYOD_LOADED}" -eq 1 ]]; then
-  echo "2/4 Enriching byod_hpd_open_bldg (dual spatial tract join + PLUTO) and creating byod_v_311_hpd_corroboration..."
+  echo "2/4 Converting NTA polygons, enriching byod_hpd_open_bldg, and materializing byod_neighborhood_summary..."
   bq --project_id="${PROJECT_ID}" --location="${LOCATION}" query --use_legacy_sql=false --format=none "
-CREATE OR REPLACE TABLE \`${PROJECT_ID}.${DATASET}.byod_hpd_open_bldg\` AS
+CREATE OR REPLACE TABLE \`${PROJECT_ID}.${DATASET}.byod_nyc_nta_2020\`
+CLUSTER BY nta_geom AS
+SELECT
+  * EXCEPT (nta_geom_geojson),
+  ST_GEOGFROMGEOJSON(nta_geom_geojson, make_valid => TRUE) AS nta_geom
+FROM \`${PROJECT_ID}.${DATASET}.byod_nyc_nta_2020\`;
+"
+
+  bq --project_id="${PROJECT_ID}" --location="${LOCATION}" query --use_legacy_sql=false --format=none "
+CREATE OR REPLACE TABLE \`${PROJECT_ID}.${DATASET}.byod_tract_nta_crosswalk\` AS
+SELECT
+  t.census_tract_geoid,
+  n.nta2020,
+  n.nta_label,
+  n.cdta2020,
+  n.cdta_label,
+  n.borough,
+  'Derived spatial crosswalk: starter acs_tract_housing_tenure centroid -> NYC 2020 NTA (9nt8-h7nd)' AS data_provenance
+FROM \`${PROJECT_ID}.${DATASET}.acs_tract_housing_tenure\` t
+LEFT JOIN \`${PROJECT_ID}.${DATASET}.byod_nyc_nta_2020\` n
+  ON ST_CONTAINS(n.nta_geom, ST_GEOGPOINT(t.longitude, t.latitude))
+QUALIFY ROW_NUMBER() OVER (PARTITION BY t.census_tract_geoid ORDER BY n.nta2020) = 1;
+"
+
+  bq --project_id="${PROJECT_ID}" --location="${LOCATION}" query --use_legacy_sql=false --format=none "
+CREATE OR REPLACE TABLE \`${PROJECT_ID}.${DATASET}.byod_hpd_open_bldg\`
+CLUSTER BY nta2020, bldg_geom AS
 SELECT
   COALESCE(starter.census_tract_geoid, LPAD(pub.geo_id, 11, '0')) AS census_tract_geoid,
   starter.census_tract_geoid IS NOT NULL AS in_starter_168_tract,
+  n.nta2020,
+  n.nta_label,
+  n.cdta2020,
+  n.cdta_label,
+  n.borough,
   b.* EXCEPT (data_provenance),
   p.unitsres,
   p.yearbuilt,
   p.bldgclass,
   ROUND(SAFE_DIVIDE(b.open_b + b.open_c, NULLIF(p.unitsres, 0)), 4) AS open_bc_per_unit,
   p.likely_rent_stabilized_era,
-  CONCAT(b.data_provenance, ' Spatially joined to tracts and enriched with PLUTO 64uk-42ks.') AS data_provenance
+  CONCAT(b.data_provenance, ' Spatially joined to tracts + NYC 2020 NTAs (9nt8-h7nd) and enriched with PLUTO 64uk-42ks.') AS data_provenance
 FROM \`${PROJECT_ID}.${DATASET}.byod_hpd_open_bldg\` b
 LEFT JOIN \`${PROJECT_ID}.${DATASET}.acs_tract_housing_tenure\` starter
   ON ST_CONTAINS(starter.tract_geom, b.bldg_geom)
 LEFT JOIN \`bigquery-public-data.geo_census_tracts.census_tracts_new_york\` pub
   ON starter.census_tract_geoid IS NULL
  AND ST_CONTAINS(pub.tract_geom, b.bldg_geom)
+LEFT JOIN \`${PROJECT_ID}.${DATASET}.byod_nyc_nta_2020\` n
+  ON ST_CONTAINS(n.nta_geom, b.bldg_geom)
 LEFT JOIN \`${PROJECT_ID}.${DATASET}.byod_pluto_residential_lots\` p
   ON b.bbl = p.bbl
 QUALIFY ROW_NUMBER() OVER (
   PARTITION BY b.bbl
-  ORDER BY (starter.census_tract_geoid IS NOT NULL) DESC, COALESCE(starter.census_tract_geoid, pub.geo_id)
+  ORDER BY (starter.census_tract_geoid IS NOT NULL) DESC, COALESCE(starter.census_tract_geoid, pub.geo_id), n.nta2020
 ) = 1;
+"
+
+  bq --project_id="${PROJECT_ID}" --location="${LOCATION}" query --use_legacy_sql=false --format=none "
+CREATE OR REPLACE TABLE \`${PROJECT_ID}.${DATASET}.byod_neighborhood_summary\`
+CLUSTER BY borough, nta2020 AS
+WITH hpd_nta AS (
+  SELECT
+    nta2020,
+    COUNT(*) AS hpd_buildings_with_open_viols,
+    SUM(open_a) AS open_a_total,
+    SUM(open_b) AS open_b_total,
+    SUM(open_c) AS open_c_total,
+    SUM(open_b + open_c) AS open_bc_total,
+    SUM(open_rent_impairing) AS open_rent_impairing_total,
+    SUM(open_rent_impairing_6m_plus) AS open_rent_impairing_6m_plus_total,
+    SUM(open_heat_hotwater) AS open_heat_hotwater_total,
+    SUM(IFNULL(unitsres, 0)) AS hpd_matched_pluto_units,
+    COUNTIF(likely_rent_stabilized_era) AS likely_rent_stabilized_bldgs
+  FROM \`${PROJECT_ID}.${DATASET}.byod_hpd_open_bldg\`
+  WHERE nta2020 IS NOT NULL
+  GROUP BY nta2020
+),
+conh_nta AS (
+  SELECT b.nta2020, COUNT(DISTINCT c.bbl) AS conh_pilot_buildings
+  FROM \`${PROJECT_ID}.${DATASET}.byod_hpd_conh\` c
+  JOIN \`${PROJECT_ID}.${DATASET}.byod_hpd_open_bldg\` b USING (bbl)
+  WHERE b.nta2020 IS NOT NULL
+  GROUP BY b.nta2020
+),
+evict_tract AS (
+  SELECT
+    census_tract_geoid,
+    SUM(nonpayment_filings_count + holdover_or_no_fault_filings_count) AS annual_eviction_filings
+  FROM \`${PROJECT_ID}.${DATASET}.court_eviction_filings\`
+  GROUP BY census_tract_geoid
+),
+starter_nta AS (
+  SELECT
+    x.nta2020,
+    COUNT(DISTINCT a.census_tract_geoid) AS starter_tracts_in_nta,
+    SUM(a.renter_occupied_units) AS starter_renter_units,
+    ROUND(SAFE_DIVIDE(SUM(a.renter_hh_rent_50_pct_plus_count), NULLIF(SUM(a.renter_occupied_units), 0)), 4) AS starter_severe_rent_burden_rate,
+    ROUND(1000.0 * SAFE_DIVIDE(SUM(IFNULL(e.annual_eviction_filings, 0)), NULLIF(SUM(a.renter_occupied_units), 0)), 2) AS starter_evictions_per_1k_renters
+  FROM \`${PROJECT_ID}.${DATASET}.byod_tract_nta_crosswalk\` x
+  JOIN \`${PROJECT_ID}.${DATASET}.acs_tract_housing_tenure\` a USING (census_tract_geoid)
+  LEFT JOIN evict_tract e USING (census_tract_geoid)
+  WHERE x.nta2020 IS NOT NULL
+  GROUP BY x.nta2020
+)
+SELECT
+  n.nta2020,
+  n.nta_label,
+  n.cdta2020,
+  n.cdta_label,
+  n.borough,
+  IFNULL(h.hpd_buildings_with_open_viols, 0) AS hpd_buildings_with_open_viols,
+  IFNULL(h.open_b_total, 0) AS open_b_total,
+  IFNULL(h.open_c_total, 0) AS open_c_total,
+  IFNULL(h.open_bc_total, 0) AS open_bc_total,
+  IFNULL(h.open_rent_impairing_6m_plus_total, 0) AS open_rent_impairing_6m_plus_total,
+  IFNULL(h.open_heat_hotwater_total, 0) AS open_heat_hotwater_total,
+  IFNULL(h.hpd_matched_pluto_units, 0) AS hpd_matched_pluto_units,
+  ROUND(100.0 * SAFE_DIVIDE(h.open_bc_total, NULLIF(h.hpd_matched_pluto_units, 0)), 2) AS open_bc_per_100_units,
+  IFNULL(h.likely_rent_stabilized_bldgs, 0) AS likely_rent_stabilized_bldgs,
+  IFNULL(co.conh_pilot_buildings, 0) AS conh_pilot_buildings,
+  IFNULL(s.starter_tracts_in_nta, 0) AS starter_tracts_in_nta,
+  s.starter_severe_rent_burden_rate,
+  s.starter_evictions_per_1k_renters,
+  'Materialized table: NYC 2020 NTAs (9nt8-h7nd) joined with byod_hpd_open_bldg, byod_hpd_conh, and starter ACS/eviction sample' AS data_provenance
+FROM \`${PROJECT_ID}.${DATASET}.byod_nyc_nta_2020\` n
+LEFT JOIN hpd_nta h USING (nta2020)
+LEFT JOIN conh_nta co USING (nta2020)
+LEFT JOIN starter_nta s USING (nta2020)
+WHERE n.borocode IN ('1', '2', '3', '4', '5');
+"
+
+  bq --project_id="${PROJECT_ID}" --location="${LOCATION}" query --use_legacy_sql=false --format=none "
+CREATE OR REPLACE VIEW \`${PROJECT_ID}.${DATASET}.byod_v_neighborhood_summary\` AS
+SELECT * FROM \`${PROJECT_ID}.${DATASET}.byod_neighborhood_summary\`;
 "
 
   bq --project_id="${PROJECT_ID}" --location="${LOCATION}" query --use_legacy_sql=false --format=none "
@@ -75,22 +187,26 @@ SELECT
   c.request_id,
   c.block_address AS starter_block_address,
   c.census_tract_geoid,
+  x.nta2020,
+  x.nta_label,
+  x.borough,
   c.property_type,
   c.inspection_status,
   c.closed_date,
-  COUNT(b.bbl) AS nearby_hpd_buildings_120m,
-  IFNULL(SUM(b.open_a), 0) AS nearby_open_a,
-  IFNULL(SUM(b.open_b), 0) AS nearby_open_b,
-  IFNULL(SUM(b.open_c), 0) AS nearby_open_c,
-  IFNULL(SUM(b.open_rent_impairing), 0) AS nearby_open_rent_impairing,
-  IFNULL(SUM(b.open_heat_hotwater), 0) AS nearby_open_heat_hotwater,
-  IFNULL(SUM(b.open_past_correct_by), 0) AS nearby_open_past_correct_by,
+  COUNTIF(ST_DWITHIN(b.bldg_geom, c.property_geom, 120)) AS nearby_hpd_buildings_120m,
+  IFNULL(SUM(IF(ST_DWITHIN(b.bldg_geom, c.property_geom, 120), b.open_b, 0)), 0) AS nearby_open_b_120m,
+  IFNULL(SUM(IF(ST_DWITHIN(b.bldg_geom, c.property_geom, 120), b.open_c, 0)), 0) AS nearby_open_c_120m,
+  IFNULL(SUM(IF(ST_DWITHIN(b.bldg_geom, c.property_geom, 120), b.open_rent_impairing, 0)), 0) AS nearby_open_rent_impairing_120m,
+  IFNULL(SUM(IF(ST_DWITHIN(b.bldg_geom, c.property_geom, 120), b.open_heat_hotwater, 0)), 0) AS nearby_open_heat_hotwater_120m,
+  COUNT(b.bbl) AS nearby_hpd_buildings_400m,
+  IFNULL(SUM(b.open_c), 0) AS nearby_open_c_400m,
   MAX(b.latest_nov_date) AS latest_nearby_nov_date,
-  'Derived view: starter 311 left-joined to byod_hpd_open_bldg within 120m' AS data_provenance
+  'Derived view: starter 311 left-joined to byod_hpd_open_bldg within 120m (same-block) and 400m (5-min walk)' AS data_provenance
 FROM \`${PROJECT_ID}.${DATASET}.municipal_311_housing_complaints\` c
+LEFT JOIN \`${PROJECT_ID}.${DATASET}.byod_tract_nta_crosswalk\` x USING (census_tract_geoid)
 LEFT JOIN \`${PROJECT_ID}.${DATASET}.byod_hpd_open_bldg\` b
-  ON ST_DWITHIN(b.bldg_geom, c.property_geom, 120)
-GROUP BY 1, 2, 3, 4, 5, 6;
+  ON ST_DWITHIN(b.bldg_geom, c.property_geom, 400)
+GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9;
 "
 else
   echo "2/4 Skipping HPD/PLUTO enrichment (no BYOD Parquet files loaded)."

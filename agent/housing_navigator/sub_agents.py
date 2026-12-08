@@ -12,6 +12,7 @@ from typing import Any
 
 from google.adk.agents import LlmAgent
 
+from agent.neighborhood_subagent import build_neighborhood_subagent
 from .config import AgentConfig
 from .mcp_tools import build_bigquery_mcp_toolset
 from .prompts import (
@@ -33,12 +34,13 @@ from .tools import (
 
 @dataclass(frozen=True)
 class Track1SubAgents:
-    """Container holding the four scoped Track 1 specialist sub-agents."""
+    """Container holding the five scoped Track 1 specialist sub-agents."""
 
     habitability_evidence_researcher: LlmAgent
     policy_and_tract_researcher: LlmAgent
     equity_audit_and_fallback_agent: LlmAgent
     legal_document_writer_agent: LlmAgent
+    nyc_neighborhood_specialist: LlmAgent
 
 
 def build_track1_sub_agents(cfg: AgentConfig) -> Track1SubAgents:
@@ -114,11 +116,14 @@ def build_track1_sub_agents(cfg: AgentConfig) -> Track1SubAgents:
         tools=[],
     )
 
+    nyc_neighborhood_specialist = build_neighborhood_subagent(model=cfg.gemini_model)
+
     return Track1SubAgents(
         habitability_evidence_researcher=habitability_evidence_researcher,
         policy_and_tract_researcher=policy_and_tract_researcher,
         equity_audit_and_fallback_agent=equity_audit_and_fallback_agent,
         legal_document_writer_agent=legal_document_writer_agent,
+        nyc_neighborhood_specialist=nyc_neighborhood_specialist,
     )
 
 

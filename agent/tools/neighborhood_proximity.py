@@ -392,6 +392,105 @@ def _geosearch_nyc(query: str) -> dict[str, Any] | None:
         return None
 
 
+def _resolve_address_bigquery(raw: str, boro_norm: str, coarsened_input: str) -> dict[str, Any]:
+    """Resolve address, NTA name/code, or coordinates directly against BigQuery (Cloud Run mode)."""
+    from google.cloud import bigquery
+
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT") or bigquery.Client().project
+    dataset = os.environ.get("A4I_DATASET", "a4i_housing")
+    client = bigquery.Client(project=project, location="US")
+
+    mc = RE_COORDS.match(raw)
+    if mc:
+        lat, lon = float(mc.group(1)), float(mc.group(2))
+        sql = f"""
+            SELECT nta2020, nta_label, borough
+            FROM `{project}.{dataset}.byod_nyc_nta_2020`
+            WHERE ST_CONTAINS(nta_geom, ST_GEOGPOINT(@lon, @lat))
+            LIMIT 1
+        """
+        cfg = bigquery.QueryJobConfig(query_parameters=[
+            bigquery.ScalarQueryParameter("lat", "FLOAT64", lat),
+            bigquery.ScalarQueryParameter("lon", "FLOAT64", lon),
+        ])
+        rows = list(client.query(sql, job_config=cfg).result())
+        row = dict(rows[0].items()) if rows else {}
+        return {
+            "status": "resolved",
+            "coarsened_query": f"{lat:.4f}, {lon:.4f}",
+            "latitude": lat,
+            "longitude": lon,
+            "nta2020": row.get("nta2020"),
+            "nta_label": row.get("nta_label"),
+            "borough": row.get("borough") or boro_norm,
+            "resolution_method": "coordinates",
+        }
+
+    # Try NTA code or neighborhood name match first when input has no street digits
+    if not re.search(r"\d", raw):
+        sql = f"""
+            SELECT
+              nta2020, nta_label, borough,
+              ST_Y(ST_CENTROID(nta_geom)) AS lat,
+              ST_X(ST_CENTROID(nta_geom)) AS lon
+            FROM `{project}.{dataset}.byod_nyc_nta_2020`
+            WHERE (LOWER(nta2020) = LOWER(@q) OR LOWER(nta_label) LIKE CONCAT('%', LOWER(@q), '%'))
+              AND (@boro = '' OR LOWER(borough) = LOWER(@boro))
+            ORDER BY (LOWER(nta_label) = LOWER(@q)) DESC, LENGTH(nta_label) ASC
+            LIMIT 1
+        """
+        cfg = bigquery.QueryJobConfig(query_parameters=[
+            bigquery.ScalarQueryParameter("q", "STRING", raw),
+            bigquery.ScalarQueryParameter("boro", "STRING", boro_norm),
+        ])
+        rows = list(client.query(sql, job_config=cfg).result())
+        if rows:
+            r = dict(rows[0].items())
+            return {
+                "status": "resolved",
+                "coarsened_query": r["nta_label"],
+                "latitude": round(float(r["lat"]), 6),
+                "longitude": round(float(r["lon"]), 6),
+                "nta2020": r["nta2020"],
+                "nta_label": r["nta_label"],
+                "borough": r["borough"],
+                "resolution_method": "bigquery_nta_match",
+            }
+
+    # Try NYC Planning GeoSearch -> map point to BigQuery NTA
+    geo_query = f"{coarsened_input}, {boro_norm}, NY" if boro_norm else f"{coarsened_input}, New York, NY"
+    geo = _geosearch_nyc(geo_query)
+    if geo:
+        sql = f"""
+            SELECT nta2020, nta_label, borough
+            FROM `{project}.{dataset}.byod_nyc_nta_2020`
+            WHERE ST_CONTAINS(nta_geom, ST_GEOGPOINT(@lon, @lat))
+            LIMIT 1
+        """
+        cfg = bigquery.QueryJobConfig(query_parameters=[
+            bigquery.ScalarQueryParameter("lat", "FLOAT64", geo["lat"]),
+            bigquery.ScalarQueryParameter("lon", "FLOAT64", geo["lon"]),
+        ])
+        rows = list(client.query(sql, job_config=cfg).result())
+        row = dict(rows[0].items()) if rows else {}
+        return {
+            "status": "resolved",
+            "coarsened_query": geo["coarsened_block"],
+            "latitude": geo["lat"],
+            "longitude": geo["lon"],
+            "nta2020": row.get("nta2020"),
+            "nta_label": row.get("nta_label"),
+            "borough": row.get("borough") or geo["borough"],
+            "resolution_method": geo["resolution_method"],
+        }
+
+    return {
+        "status": "not_found",
+        "coarsened_query": coarsened_input,
+        "message": "Could not resolve address/neighborhood via BigQuery NTA table or NYC GeoSearch.",
+    }
+
+
 def resolve_nyc_address(address_or_neighborhood: str, borough: str = "") -> dict[str, Any]:
     """Resolve a NYC street address, 100-block, neighborhood name, or lat/lon to coordinates and 2020 NTA.
 
@@ -404,6 +503,8 @@ def resolve_nyc_address(address_or_neighborhood: str, borough: str = "") -> dict
 
     boro_norm = BOROUGH_ALIASES.get(borough.strip().lower(), borough.strip())
     coarsened_input = coarsen_user_address(raw)
+    if _use_bigquery():
+        return _resolve_address_bigquery(raw, boro_norm, coarsened_input)
     idx = _load_local_index()
 
     # 1. Direct coordinates "lat, lon"
@@ -517,7 +618,7 @@ def _report_from_bigquery(lat: float, lon: float, radius_m: int, wider_radius_m:
     nta_sql = f"""
         SELECT s.*
         FROM `{project}.{dataset}.byod_nyc_nta_2020` n
-        JOIN `{project}.{dataset}.byod_v_neighborhood_summary` s USING (nta2020)
+        JOIN `{project}.{dataset}.byod_neighborhood_summary` s USING (nta2020)
         WHERE ST_CONTAINS(n.nta_geom, ST_GEOGPOINT(@lon, @lat))
         LIMIT 1
     """

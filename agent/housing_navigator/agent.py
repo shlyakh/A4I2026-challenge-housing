@@ -44,6 +44,7 @@ _coordinator_tools: list[Any] = [
     AgentTool(agent=sub_agents.policy_and_tract_researcher),
     AgentTool(agent=sub_agents.equity_audit_and_fallback_agent),
     AgentTool(agent=sub_agents.legal_document_writer_agent),
+    AgentTool(agent=sub_agents.nyc_neighborhood_specialist),
     # Phase 2 (Track 2) plug-in slot:
     # AgentTool(agent=relief_cycle_allocator_agent),
 ]

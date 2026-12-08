@@ -8,6 +8,8 @@ python3 -m http.server 4173 --bind 127.0.0.1 --directory frontend
 
 Open [the local preview](http://127.0.0.1:4173). The first example shows open residential complaints and why three similar records were excluded. **Try an example** also offers a case with no open match. Use fictional intake details.
 
+**New intake** opens a blank case. **Recent cases** reopens a reviewed intake with its conversation and brief. The sample workspace keeps its recent cases in the current browser tab, including across a reload.
+
 The preview runs with browser-native modules and CSS. For the integrated app, use React, TypeScript, and Vite to build the UI and serve its static build alongside the ADK API.
 
 ### Agent integration
@@ -54,3 +56,14 @@ The frontend accepts two optional fields next to `reply` and `brief`. Existing r
 
 - `replyParts` is an array of `{ text, citations }` objects. Each citation is `{ kind, id, label }`. Use `complaint`, `excluded`, or `program` with its matching entry ID, `statute` with the brief's `housingRuleCitation`, or `tract` with its `tractGeoid`. A statute or tract citation can omit the ID when its brief section has none. Label citations with the source name or record ID available from the tool.
 - `activity` is an array of `{ label, detail }` objects for observed checks and outcomes, for example `{ "label": "Searched city records", "detail": "Found two open residential complaints." }`. Build these summaries from tool results and keep developer diagnostics in ADK.
+
+### Saved cases
+
+In live mode, the frontend keeps reviewed cases in memory for the current page. It can reopen server-saved cases when the backend implements these authenticated endpoints.
+
+| Method and path | JSON response |
+| --- | --- |
+| `GET /api/intakes` | `{ "cases": [{ "sessionId": "case-1", "block": "400 block of Demo Street", "hearingDate": "", "updatedAt": "2026-12-08T17:30:00.000Z" }] }` |
+| `GET /api/intakes/{sessionId}` | `{ intake, turn, messages, updatedAt }` |
+
+Use the original intake and the latest agent turn. Return the conversation in order with `{ role: "user", text }` and `{ role: "assistant", turn }` entries. Each assistant turn retains its brief so citations in prior replies can reopen the relevant record. Use UTC ISO 8601 timestamps for `updatedAt`. Enforce case access on both endpoints and on follow-up requests. The browser stores live case data only in memory.

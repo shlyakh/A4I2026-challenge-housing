@@ -25,8 +25,7 @@
  * @typedef {{ sessionId: string, reply: string, brief: Brief, replyParts?: ReplyPart[], activity?: ActivityStep[] }} AgentTurn
  * @typedef {{
  *   review: (intake: Intake) => Promise<AgentTurn>,
- *   followUp: (sessionId: string, question: string) => Promise<AgentTurn>,
- *   reset: (sessionId: string) => void
+ *   followUp: (current: AgentTurn, question: string) => Promise<AgentTurn>,
  * }} IntakeAgent
  */
 
@@ -139,16 +138,12 @@ function answerFollowUp(brief, question) {
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 350));
 
-/** @type {Map<string, Brief>} */
-const sessions = new Map();
-
 /** @type {IntakeAgent} */
 export const mockAgent = {
   async review(intake) {
     await pause();
     const brief = createBrief(intake);
     const sessionId = crypto.randomUUID();
-    sessions.set(sessionId, brief);
     /** @type {ReplyPart[]} */
     const replyParts = brief.complaints.length
       ? [
@@ -164,14 +159,10 @@ export const mockAgent = {
     ];
     return { sessionId, reply: replyParts.map(({ text }) => text).join(" "), replyParts, brief, activity };
   },
-  async followUp(sessionId, question) {
+  async followUp(current, question) {
     await pause();
-    const brief = sessions.get(sessionId);
-    if (!brief) throw new Error("Review the intake to start a new session.");
+    const { sessionId, brief } = current;
     const replyParts = answerFollowUp(brief, question);
     return { sessionId, reply: replyParts.map(({ text }) => text).join(" "), replyParts, brief };
-  },
-  reset(sessionId) {
-    sessions.delete(sessionId);
   },
 };

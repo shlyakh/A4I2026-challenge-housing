@@ -1,13 +1,19 @@
 import { examples, mockAgent } from "./agent.js";
-import { liveAgent } from "./api.js";
+import { liveAgent, listSavedCases, loadSavedCase } from "./api.js";
+import { createRecentCases } from "./history.js";
 import "./theme.js";
 
 const isLive = new URLSearchParams(window.location.search).get("mode") === "live";
 const agent = isLive ? liveAgent : mockAgent;
+const recentCases = createRecentCases(!isLive);
 
 /** @typedef {import("./agent.js").AgentTurn} AgentTurn */
+/** @typedef {import("./agent.js").Intake} Intake */
 /** @typedef {import("./agent.js").Brief} Brief */
 /** @typedef {import("./agent.js").Citation} Citation */
+/** @typedef {import("./history.js").CaseMessage} CaseMessage */
+/** @typedef {import("./history.js").CaseSnapshot} CaseSnapshot */
+/** @typedef {import("./history.js").CaseSummary} CaseSummary */
 /** @typedef {"evidence" | "relief" | "memo"} BriefSection */
 
 /** @param {string} id */
@@ -26,6 +32,10 @@ const question = /** @type {HTMLInputElement} */ (byId("question"));
 const reviewButton = /** @type {HTMLButtonElement} */ (byId("review-intake"));
 const sendButton = /** @type {HTMLButtonElement} */ (byId("send-question"));
 const newButton = /** @type {HTMLButtonElement} */ (byId("new-intake"));
+const historyButton = /** @type {HTMLButtonElement} */ (byId("recent-cases"));
+const historyDialog = /** @type {HTMLDialogElement} */ (byId("case-history"));
+const historyList = byId("history-list");
+const historyNote = byId("history-note");
 const messages = byId("messages");
 const suggestions = byId("suggestions");
 const tabs = byId("brief-sections");
@@ -35,6 +45,11 @@ const citationStatus = byId("citation-status");
 
 /** @type {AgentTurn | null} */
 let turn = null;
+/** @type {Intake | null} */
+let reviewedIntake = null;
+/** @type {CaseMessage[]} */
+let transcript = [];
+let historyView = 0;
 /** @type {BriefSection} */
 let activeSection = "evidence";
 /** @type {"review" | "follow-up" | null} */
@@ -68,9 +83,10 @@ function sourceLink(label, url) {
 
 /** @param {string} date */
 function dateLabel(date) {
-  return date
-    ? new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric" }).format(new Date(date + "T00:00:00"))
-    : "";
+  const parsed = new Date(date + "T00:00:00");
+  return Number.isNaN(parsed.getTime())
+    ? ""
+    : new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric" }).format(parsed);
 }
 
 /** @param {"assistant" | "user"} role */
@@ -104,6 +120,33 @@ function addAgentMessage(result) {
   appendMessage(message);
 }
 
+/** @param {CaseMessage} entry */
+function showMessage(entry) {
+  if (entry.role === "assistant") {
+    addAgentMessage(entry.turn);
+  } else {
+    const message = messageFrame("user");
+    message.append(node("p", "", entry.text));
+    appendMessage(message);
+  }
+}
+
+/** @param {CaseMessage} entry */
+function recordMessage(entry) {
+  transcript.push(entry);
+  showMessage(entry);
+}
+
+function saveActiveCase() {
+  if (!reviewedIntake || !turn) return;
+  recentCases.save({
+    intake: reviewedIntake,
+    turn,
+    messages: [...transcript],
+    updatedAt: new Date().toISOString(),
+  });
+}
+
 /** @param {string} id @param {string} text */
 function setError(id, text) {
   const error = byId(id);
@@ -113,6 +156,7 @@ function setError(id, text) {
 
 function updateControls() {
   newButton.disabled = pending !== null;
+  historyButton.disabled = pending !== null;
   reviewButton.disabled = pending !== null;
   reviewButton.textContent = pending === "review" ? "Reviewing…" : "Review case →";
   for (const input of [block, hearingDate, description]) input.disabled = pending !== null;
@@ -332,8 +376,9 @@ function renderBrief() {
 }
 
 function clearCase() {
-  if (turn) agent.reset(turn.sessionId);
   turn = null;
+  reviewedIntake = null;
+  transcript = [];
   activeSection = "evidence";
   overview.replaceChildren();
   messages.replaceChildren(node("p", "chat-empty", "Review a case to start the conversation."));
@@ -357,8 +402,10 @@ async function reviewCase() {
   renderBrief();
   try {
     turn = await agent.review(intake);
+    reviewedIntake = intake;
     messages.replaceChildren();
-    addAgentMessage(turn);
+    recordMessage({ role: "assistant", turn });
+    saveActiveCase();
   } catch (error) {
     setError("intake-error", error instanceof Error ? error.message : "Couldn’t review the intake. Try again.");
   } finally {
@@ -376,12 +423,11 @@ async function sendQuestion(text) {
   setError("chat-error", "");
   updateControls();
   try {
-    const result = await agent.followUp(turn.sessionId, prompt);
+    const result = await agent.followUp(turn, prompt);
     turn = { ...result, activity: result.activity ?? turn.activity };
-    const message = messageFrame("user");
-    message.append(node("p", "", prompt));
-    appendMessage(message);
-    addAgentMessage(turn);
+    recordMessage({ role: "user", text: prompt });
+    recordMessage({ role: "assistant", turn });
+    saveActiveCase();
     question.value = "";
     renderBrief();
   } catch (error) {
@@ -393,11 +439,97 @@ async function sendQuestion(text) {
   }
 }
 
-/** @param {import("./agent.js").Intake} intake */
+/** @param {Intake} intake */
 function fillIntake(intake) {
   block.value = intake.block;
   hearingDate.value = intake.hearingDate;
   description.value = intake.description;
+}
+
+/** @param {CaseSnapshot} snapshot */
+function restoreCase(snapshot) {
+  clearCase();
+  reviewedIntake = snapshot.intake;
+  fillIntake(snapshot.intake);
+  turn = snapshot.turn;
+  transcript = [...snapshot.messages];
+  messages.replaceChildren();
+  for (const entry of transcript) showMessage(entry);
+  updateControls();
+  renderBrief();
+}
+
+/** @param {CaseSummary[]} [saved] */
+function renderHistory(saved = []) {
+  const cases = new Map(saved.map((item) => [item.sessionId, item]));
+  for (const item of recentCases.list()) {
+    const savedItem = cases.get(item.sessionId);
+    if (!savedItem || item.updatedAt >= savedItem.updatedAt) cases.set(item.sessionId, item);
+  }
+  const sorted = [...cases.values()].sort((first, second) => second.updatedAt.localeCompare(first.updatedAt));
+  historyList.replaceChildren();
+  if (!sorted.length) {
+    historyList.append(node("li", "history-empty", "Review an intake to add your first case."));
+  }
+  for (const item of sorted) {
+    const row = node("li");
+    const button = node("button", "history-item");
+    button.type = "button";
+    button.append(node("strong", "", item.block));
+    const hearing = dateLabel(item.hearingDate);
+    const current = item.sessionId === turn?.sessionId;
+    const updated = new Date(item.updatedAt);
+    const updatedLabel = Number.isNaN(updated.getTime()) ? "" : new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(updated);
+    const details = [current ? "Current case" : "", hearing ? "Hearing " + hearing : "", updatedLabel ? "Updated " + updatedLabel : ""].filter(Boolean);
+    if (details.length) button.append(node("span", "", details.join(" · ")));
+    button.addEventListener("click", () => void selectCase(item));
+    row.append(button);
+    historyList.append(row);
+  }
+}
+
+/** @param {CaseSummary} item */
+async function selectCase(item) {
+  setError("history-error", "");
+  const view = ++historyView;
+  try {
+    let snapshot = recentCases.find(item.sessionId);
+    if (isLive && (!snapshot || snapshot.updatedAt < item.updatedAt)) {
+      historyNote.textContent = "Opening the saved case…";
+      snapshot = await loadSavedCase(item.sessionId);
+      if (!historyDialog.open || view !== historyView) return;
+      recentCases.save(snapshot);
+    }
+    if (!snapshot) throw new Error("This case is no longer available.");
+    restoreCase(snapshot);
+    historyDialog.close();
+    historyButton.focus();
+  } catch (error) {
+    if (!historyDialog.open || view !== historyView) return;
+    historyNote.textContent = "Select a case to reopen its intake, conversation, and brief.";
+    setError("history-error", error instanceof Error ? error.message : "Couldn’t reopen this case.");
+  }
+}
+
+async function openHistory() {
+  const view = ++historyView;
+  setError("history-error", "");
+  renderHistory();
+  historyNote.textContent = isLive ? "Looking for saved cases…" : "Sample cases stay in this browser tab.";
+  historyDialog.showModal();
+  if (!isLive) return;
+  try {
+    const saved = await listSavedCases();
+    if (!historyDialog.open || view !== historyView) return;
+    historyNote.textContent = saved
+      ? "Select a case to reopen its intake, conversation, and brief."
+      : "Showing cases reviewed in this tab. The service has no saved case history yet.";
+    renderHistory(saved ?? []);
+  } catch (error) {
+    if (!historyDialog.open || view !== historyView) return;
+    historyNote.textContent = "Showing cases reviewed in this tab.";
+    setError("history-error", error instanceof Error ? error.message : "Couldn’t load saved cases.");
+  }
 }
 
 intakeForm.addEventListener("submit", (event) => {
@@ -417,6 +549,7 @@ newButton.addEventListener("click", () => {
   clearCase();
   block.focus();
 });
+historyButton.addEventListener("click", () => void openHistory());
 for (const tab of tabs.querySelectorAll("button")) {
   tab.addEventListener("click", () => {
     const section = tab.dataset.section;
@@ -444,6 +577,11 @@ if (isLive) {
   byId("examples").closest("details")?.setAttribute("hidden", "");
   clearCase();
 } else {
-  fillIntake(examples[0].intake);
-  void reviewCase();
+  const saved = recentCases.latest();
+  if (saved) {
+    restoreCase(saved);
+  } else {
+    fillIntake(examples[0].intake);
+    void reviewCase();
+  }
 }

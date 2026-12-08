@@ -25,6 +25,17 @@ python3 -m http.server 4174 --bind 127.0.0.1 --directory dist
 
 Open [the built frontend](http://127.0.0.1:4174). The build writes `frontend/dist` for serving alongside the ADK API. Rebuild after changing frontend files.
 
+### Local ADK preview
+
+Run the `housing_navigator` application from Gary’s agent branch using `adk web --port 8080`. From the frontend directory, run these commands in a separate terminal.
+
+~~~bash
+npm run build
+python3 scripts/adk_preview.py
+~~~
+
+Open [the ADK preview](http://127.0.0.1:4175/?mode=adk) with a fictional intake. The local proxy forwards session creation and runs to the ADK server. The adapter reads the formatter’s `ui_payload` and displays clarifying questions, triage evidence, and any returned checklist or packet. Recent cases are available while the preview remains open. This mode is for local integration testing. The app’s saved-case API remains available through `?mode=live`.
+
 ### Agent integration
 
 The UI uses fixture responses by default. Serve the frontend and the API from the same origin and open `/?mode=live` to send requests to the backend. Live mode starts with an empty intake and surfaces API failures.

@@ -453,7 +453,9 @@ summary { cursor: pointer; }
 .excluded-list, .next-steps { margin: 8px 0 0; padding-inline-start: 20px; color: var(--ink); font-size: 13px; line-height: 1.65; font-weight: 400; }
 .excluded-list li + li, .next-steps li + li { margin-top: 3px; }
 .section-subtitle { margin-top: 7px; }
-.draft-memo { font-size: 14px; line-height: 1.6; color: var(--ink); }
+.draft-memo { font-size: 14px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; }
+.checklist { margin: 0; padding-inline-start: 18px; font-size: 14px; line-height: 1.5; }
+.checklist li + li { margin-top: 9px; }
 .next-steps { margin-top: 0; }
 .empty-evidence { background: var(--field); color: var(--ink); font-size: 13px; line-height: 1.55; }
 .empty-evidence p { margin-top: 3px; }

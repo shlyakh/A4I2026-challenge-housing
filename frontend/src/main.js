@@ -1,10 +1,14 @@
 import { examples, mockAgent } from "./agent.js";
+import { createAdkAgent } from "./adk.js";
 import { liveAgent, listSavedCases, loadSavedCase } from "./api.js";
 import { createRecentCases } from "./history.js";
 import "./theme.js";
 
-const isLive = new URLSearchParams(window.location.search).get("mode") === "live";
-const agent = isLive ? liveAgent : mockAgent;
+const mode = new URLSearchParams(window.location.search).get("mode");
+const isAdk = mode === "adk";
+const useSavedCasesApi = mode === "live";
+const isLive = isAdk || useSavedCasesApi;
+const agent = isAdk ? createAdkAgent() : (isLive ? liveAgent : mockAgent);
 const recentCases = createRecentCases(!isLive);
 
 /** @typedef {import("./agent.js").AgentTurn} AgentTurn */
@@ -180,13 +184,14 @@ function updateControls() {
   sendButton.disabled = question.disabled;
   sendButton.textContent = pending === "follow-up" ? "Sending…" : "Send";
 
-  const prompts = turn?.brief.excluded.length
+  const defaultPrompts = turn?.brief.excluded.length
     ? ["Why were records excluded?", "What proof is missing?", "Which relief options might fit?"]
     : ["What evidence should I collect?", "Which relief options might fit?"];
   suggestions.replaceChildren();
   if (turn) {
-    for (const prompt of prompts) {
-      const button = node("button", "suggestion", prompt);
+    const prompts = turn.suggestions ?? defaultPrompts.map((label) => ({ label, prompt: label }));
+    for (const { label, prompt } of prompts) {
+      const button = node("button", "suggestion", label);
       button.type = "button";
       button.disabled = pending !== null;
       button.addEventListener("click", () => void sendQuestion(prompt));
@@ -198,6 +203,10 @@ function updateControls() {
 /** @param {Brief} brief */
 function renderEvidence(brief) {
   const section = node("section", "brief-section");
+  if (brief.evidenceStatus === "pending") {
+    section.append(node("h3", "", "Evidence review pending"), node("p", "record-detail", "Continue the conversation to review city records."));
+    return section;
+  }
   section.append(node("h3", "", "Open residential complaints"));
   if (brief.complaints.length) {
     const evidence = node("div", "evidence-grid grid");
@@ -230,19 +239,25 @@ function renderEvidence(brief) {
     const excluded = node("details", "excluded");
     const records = node("ul", "excluded-list");
     for (const record of brief.excluded) {
-      const item = node("li", "", record.id + " · " + record.reason);
+      const item = node("li", "", record.id + (record.isPlantedDecoy ? " · Planted case" : "") + " · " + record.reason);
       item.id = citationKey("excluded", record.id);
       records.append(item);
     }
-    excluded.append(node("summary", "", "Why " + brief.excluded.length + " records were excluded"), records);
+    const caption = brief.excluded.length === 1 ? "Why 1 record was excluded" : "Why " + brief.excluded.length + " records were excluded";
+    excluded.append(node("summary", "", caption), records);
     section.append(excluded);
   }
+  if (brief.evidentiaryBoundary) section.append(node("p", "record-detail", brief.evidentiaryBoundary));
   return section;
 }
 
 /** @param {Brief} brief */
 function renderRelief(brief) {
   const section = node("section", "brief-section");
+  if (brief.evidenceStatus === "pending" && !brief.relief.length && !brief.statutes?.length) {
+    section.append(node("h3", "", "Relief review pending"), node("p", "record-detail", "Continue the intake to review relief programs and housing rules."));
+    return section;
+  }
   section.append(node("h3", "", "Potential relief"));
   for (const program of brief.relief) {
     const card = node("article", "evidence-card");
@@ -251,6 +266,7 @@ function renderRelief(brief) {
     cardTitle.append(node("h4", "", program.title), node("span", "tag " + (program.status === "Possible fit" ? "positive" : "warning"), program.status));
     card.append(cardTitle);
     if (program.agency) card.append(node("p", "record-meta", program.agency));
+    if (program.requiresOpenCase) card.append(node("p", "record-meta", "Open habitability case required"));
     card.append(node("p", "record-detail", program.condition));
     const links = node("div", "source-links");
     const eligibility = sourceLink("Eligibility rules", program.sourceUrl);
@@ -260,6 +276,17 @@ function renderRelief(brief) {
     if (links.childElementCount) card.append(links);
     section.append(card);
   }
+  if (brief.statutes?.length) {
+    section.append(node("h3", "section-subtitle", "Housing rules"));
+    for (const rule of brief.statutes) {
+      const card = node("article", "rule-source");
+      card.id = citationKey("statute", rule.citation);
+      card.append(node("h4", "", rule.title), node("p", "record-meta", rule.citation), node("p", "record-detail", rule.rule));
+      section.append(card);
+    }
+    return section;
+  }
+  if (!brief.housingRule) return section;
   const rule = node("article", "rule-source");
   rule.id = citationKey("statute", brief.housingRuleCitation);
   rule.append(node("h3", "", "Housing rule"));
@@ -278,8 +305,22 @@ function renderMemo(brief) {
   for (const step of brief.nextSteps) nextSteps.append(node("li", "", step));
   section.append(
     node("h3", "", "Draft for attorney review"),
-    node("p", "draft-memo", brief.memo),
+    node("p", "draft-memo", brief.memo || "Request a printable packet in the conversation to draft the attorney memo."),
   );
+  if (brief.checklist?.length) {
+    const checklist = node("ul", "checklist");
+    for (const item of brief.checklist) {
+      const step = node("li");
+      step.append(node("p", "", item.step), node("p", "record-meta", item.owner + " · " + item.deadline));
+      checklist.append(step);
+    }
+    section.append(node("h3", "section-subtitle", "Tenant action checklist"), checklist);
+  }
+  if (brief.tenantHandout) {
+    const handout = node("details", "excluded");
+    handout.append(node("summary", "", "Tenant handout"), node("p", "draft-memo", brief.tenantHandout));
+    section.append(handout);
+  }
   if (brief.tractContext) {
     const tract = node("article", "rule-source");
     tract.id = citationKey("tract", brief.tractGeoid);
@@ -349,6 +390,9 @@ function renderBrief() {
   const hearingTag = byId("brief-hearing");
   hearingTag.hidden = !hearing;
   hearingTag.textContent = hearing ? "Hearing " + hearing : "";
+  const urgencyTag = byId("brief-urgency");
+  urgencyTag.hidden = !brief?.urgency;
+  urgencyTag.textContent = brief?.urgency ?? "";
   byId("metro").textContent = brief?.metro ?? (isLive ? "Intake workspace" : "San Francisco, CA");
   byId("workspace-title").textContent = brief?.block ?? "New housing intake";
   if (!brief) {
@@ -362,8 +406,11 @@ function renderBrief() {
     briefContent.replaceChildren(empty);
     return;
   }
-  byId("evidence-count").textContent = String(brief.complaints.length);
-  byId("relief-count").textContent = String(brief.relief.length);
+  const evidenceCount = byId("evidence-count");
+  const reliefCount = byId("relief-count");
+  evidenceCount.hidden = reliefCount.hidden = brief.evidenceStatus === "pending";
+  evidenceCount.textContent = String(brief.complaints.length);
+  reliefCount.textContent = String(brief.relief.length);
   const summary = node("div", "brief-summary grid");
   const narrative = node("div", "case-summary");
   narrative.append(node("h3", "", "Case summary"), node("p", "", brief.summary));
@@ -518,7 +565,7 @@ async function selectCase(item) {
   const view = ++historyView;
   try {
     let snapshot = recentCases.find(item.sessionId);
-    if (isLive && (!snapshot || snapshot.updatedAt < item.updatedAt)) {
+    if (useSavedCasesApi && (!snapshot || snapshot.updatedAt < item.updatedAt)) {
       historyNote.textContent = "Opening the saved case…";
       snapshot = await loadSavedCase(item.sessionId);
       if (!historyDialog.open || view !== historyView) return;
@@ -539,9 +586,9 @@ async function openHistory() {
   const view = ++historyView;
   setError("history-error", "");
   renderHistory();
-  historyNote.textContent = isLive ? "Looking for saved cases…" : "Sample cases stay in this browser tab.";
+  historyNote.textContent = useSavedCasesApi ? "Looking for saved cases…" : isAdk ? "Showing cases reviewed in this tab." : "Sample cases stay in this browser tab.";
   historyDialog.showModal();
-  if (!isLive) return;
+  if (!useSavedCasesApi) return;
   try {
     const saved = await listSavedCases();
     if (!historyDialog.open || view !== historyView) return;
@@ -601,7 +648,7 @@ for (const example of examples) {
 }
 
 if (isLive) {
-  byId("workspace-mode").textContent = "Live agent";
+  byId("workspace-mode").textContent = isAdk ? "ADK preview" : "Live agent";
   byId("brief-status").textContent = "Draft for review";
   byId("examples").closest("details")?.setAttribute("hidden", "");
   clearCase();

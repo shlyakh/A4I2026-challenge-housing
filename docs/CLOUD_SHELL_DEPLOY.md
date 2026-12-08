@@ -74,8 +74,10 @@ Import and run [`notebooks/c_housing_02_byod_bq_embed.ipynb`](../notebooks/c_hou
 
 ### Local Preview in Cloud Shell
 ```bash
-adk web agent/
+adk web --allow_origins "regex:https://.*\.cloudshell\.dev" agent/
 ```
+*(Passing `--allow_origins` prevents `403 Forbidden` errors on `/dev-ui/*.js` when proxied through Cloud Shell Web Preview.)*
+
 Click **Web Preview → Preview on port 8000** in Cloud Shell to test interactively.
 
 ### Deploy to Cloud Run

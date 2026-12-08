@@ -35,9 +35,9 @@ _tools: list[Any] = [
     run_post_output_equity_audit,
 ]
 
-_bq_mcp_toolset = build_bigquery_mcp_toolset(_cfg)
-if _bq_mcp_toolset is not None:
-    _tools.append(_bq_mcp_toolset)
+bigquery_mcp_toolset = build_bigquery_mcp_toolset(_cfg)
+if bigquery_mcp_toolset is not None:
+    _tools.append(bigquery_mcp_toolset)
 
 root_agent = LlmAgent(
     name="housing_stability_navigator",

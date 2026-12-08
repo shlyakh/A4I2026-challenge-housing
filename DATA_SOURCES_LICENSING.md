@@ -23,6 +23,7 @@ From the challenge README ("Augment, do not replace"). A source must clear all f
 | **NYC HPD Housing Maintenance Code Violations** (NYC Open Data `wvxf-dwi5`) | Live open violations on the tenant's block by class, hazard type and correct-by date (`inspectiondate >= 2026-09-01` + supplemental `rentimpairing = 'Y'` since `2024-01-01`; 77,395 buildings) | Pass | Pass | Pass | Pass, with handling (below) | Pass, on the Open Data Law (below) |
 | **NYC DCP PLUTO** (NYC Open Data `64uk-42ks`) | Multifamily residential unit counts (`unitsres >= 3`, 169,653 lots) to normalise violations per unit and flag pre-1974 6+-unit era buildings | Pass | Pass | Pass | Pass (`ownername` and `address` excluded at pull time) | Pass, on the Open Data Law (below) |
 | **NYC HPD CONH Pilot Building List** (NYC Open Data `bzxi-2tsw`) | Building-level distress flags (`bqi`, AEP, 7A, HPD/DOB vacate, harassment finding; 1,576 buildings) | Pass | Pass | Pass | Pass (building-level flags only; no names or addresses) | Pass, on the Open Data Law (below) |
+| **NYC DCP 2020 Neighborhood Tabulation Areas (NTAs)** (NYC Open Data `9nt8-h7nd`) | Official 262 NYC neighborhood & Community District boundaries for neighborhood rollups and spatial clustering | Pass | Pass | Pass | Pass (geographic polygons only) | Pass, on the Open Data Law (below) |
 | **NOAA GHCN-Daily, Central Park station** (`bigquery-public-data.ghcn_d`) | Daily overnight low (`TMIN`) and daytime high (`TMAX`) temperatures for the heat-rule check | Pass | Pass | Pass | Pass (weather only) | Pass (US Government work) |
 | **US Census TIGER/Line NY Tracts** (`bigquery-public-data.geo_census_tracts.census_tracts_new_york`) | Fallback spatial tract assignment for NYC buildings outside the 168 sampled starter polygons | Pass | Pass | Pass | Pass (geographic polygons only) | Pass (US Government work) |
 | **Housing rules as statute text** (heat season thresholds, Right to Counsel age rule, rent-impairing note) | Deterministic rule checks (`byod_rules`, `verified_by_human = FALSE`) | Pass | Pass | Pass | Pass (no data about people) | Pass (law, not a dataset) |
@@ -52,6 +53,7 @@ Sources:
   - HPD Violations (`wvxf-dwi5`): https://data.cityofnewyork.us/Housing-Development/Housing-Maintenance-Code-Violations/wvxf-dwi5
   - DCP PLUTO (`64uk-42ks`): https://data.cityofnewyork.us/City-Government/Primary-Land-Use-Tax-Lot-Output-PLUTO-/64uk-42ks
   - HPD CONH Pilot (`bzxi-2tsw`): https://data.cityofnewyork.us/Housing-Development/Certification-of-No-Harassment-CONH-Pilot-Building/bzxi-2tsw
+  - DCP 2020 NTAs (`9nt8-h7nd`): https://data.cityofnewyork.us/City-Government/2020-Neighborhood-Tabulation-Areas-NTAs-/9nt8-h7nd
 - NYC.gov terms: https://www.nyc.gov/html/data/terms.html
 
 ### How the HPD data passes rule 4

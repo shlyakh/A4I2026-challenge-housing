@@ -10,4 +10,5 @@ Pre-aggregated, PII-free NYC BYOD GeoParquet files built locally via [`scripts/b
 | `byod_pluto_residential_lots.parquet` | 169,653 | 1.02 MB | NYC DCP PLUTO `64uk-42ks` (`unitsres >= 3` NYC Multiple Dwelling multifamily lots, `borocode IN ('1'..'4')`), 10-char `bbl`, `ownername` and `address` excluded at pull time. |
 | `byod_hpd_conh.parquet` | 1,576 | 18.9 KB | NYC HPD CONH Pilot Building List `bzxi-2tsw`, 10-char `bbl` + 6 enforcement boolean flags (`bqi`, `aep_order`, `discharged_7a`, `hpd_vacate`, `dob_vacate`, `harassment_finding`), zero names/addresses. |
 | `byod_rules.parquet` | 3 | 5.0 KB | Curated NYC operational rules (`RULE-NY-HEAT`, `RULE-NY-RTC-60`, `RULE-NY-RENT-IMPAIRING`) using `rule_title` and `verified_by_human = false` for human review. |
-| **Total** | **248,627** | **4.48 MB** | All files verified: zero forbidden PII/`audit_*` columns, 10-char `STRING` `bbl`, unique `bbl` grain, `data_provenance` present. |
+| `byod_nyc_nta_2020.parquet` | 262 | 1.47 MB | NYC DCP 2020 Neighborhood Tabulation Areas (`9nt8-h7nd`) with Community Districts (`cdta2020`/`cdta_label`), `nta_label`, and GeoJSON polygons (`nta_geom_geojson`); zero PII or `%name%` columns. |
+| **Total** | **248,889** | **5.95 MB** | All files verified: zero forbidden PII/`audit_*` columns, 10-char `STRING` `bbl`, unique `bbl` grain, `data_provenance` present. |

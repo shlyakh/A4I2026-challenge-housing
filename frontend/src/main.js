@@ -4,7 +4,8 @@ import { liveAgent, listSavedCases, loadSavedCase } from "./api.js";
 import { createRecentCases } from "./history.js";
 import "./theme.js";
 
-const mode = new URLSearchParams(window.location.search).get("mode");
+const deployedAdk = document.querySelector('meta[name="housing-agent-mode"][content="adk"]') !== null;
+const mode = deployedAdk ? "adk" : new URLSearchParams(window.location.search).get("mode");
 const isAdk = mode === "adk";
 const useSavedCasesApi = mode === "live";
 const isLive = isAdk || useSavedCasesApi;
@@ -648,7 +649,7 @@ for (const example of examples) {
 }
 
 if (isLive) {
-  byId("workspace-mode").textContent = isAdk ? "ADK preview" : "Live agent";
+  byId("workspace-mode").textContent = isAdk && !deployedAdk ? "ADK preview" : "Live agent";
   byId("brief-status").textContent = "Draft for review";
   byId("examples").closest("details")?.setAttribute("hidden", "");
   clearCase();

@@ -106,5 +106,5 @@ gcloud run deploy housing-stability-navigator \
   --region us-central1 \
   --allow-unauthenticated \
   --min-instances 1 \
-  --set-env-vars "GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=global,GOOGLE_GENAI_MODEL=gemini-3.8-flash,A4I_DATASET=a4i_housing,A4I_LOCATION=US,A4I_VERTEX_CONNECTION=us.a4i-vertex,A4I_METRO=San Francisco,ENABLE_BIGQUERY_MCP=true"
+  --set-env-vars "GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=global,GOOGLE_GENAI_MODEL=gemini-3.8-flash,A4I_DATASET=a4i_housing,A4I_LOCATION=US,A4I_VERTEX_CONNECTION=us.a4i-vertex,A4I_METRO=New York,ENABLE_BIGQUERY_MCP=true"
 ```

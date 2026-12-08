@@ -60,7 +60,7 @@ def load_config() -> AgentConfig:
         vertex_connection=os.getenv("A4I_VERTEX_CONNECTION", "us.a4i-vertex").strip(),
         embedding_model=os.getenv("A4I_EMBEDDING_MODEL", "gemini-embedding-2").strip(),
         gemini_model=os.getenv("GOOGLE_GENAI_MODEL", "gemini-3.8-flash").strip(),
-        metro_area=os.getenv("A4I_METRO", "San Francisco").strip(),
+        metro_area=os.getenv("A4I_METRO", "New York").strip(),
         enable_bigquery_mcp=_parse_bool(os.getenv("ENABLE_BIGQUERY_MCP"), default=True),
         bigquery_mcp_url=os.getenv(
             "BIGQUERY_MCP_URL", "https://bigquery.googleapis.com/mcp"

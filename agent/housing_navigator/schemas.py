@@ -255,7 +255,7 @@ class NavigatorResponse(BaseModel):
             "'equity_audit' when delivering a post-output Equity Audit."
         )
     )
-    metro_area: str = Field(description="Active metro area (e.g., San Francisco).")
+    metro_area: str = Field(description="Active metro area (e.g., New York).")
     urgency_tier: Literal["CRITICAL_72H", "HIGH_14D", "STANDARD", "UNKNOWN"] = Field(
         default="UNKNOWN",
         description="Court hearing urgency tier based on days until hearing.",
